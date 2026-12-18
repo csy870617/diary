@@ -1,7 +1,7 @@
 import { GOOGLE_CONFIG, APP_FOLDER_NAME, DB_FILE_NAME } from './config.js';
 import { state, saveCategoriesToLocal, isReadOnlyView, migrateRootOrder } from './state.js';
 import { renderEntries, renderTabs, renderFolders } from './ui.js';
-import { refreshEditorContent, reloadEntryIntoEditor } from './editor.js';
+import { refreshEditorContent, reloadEntryIntoEditor, hasPendingEdit } from './editor.js';
 import { sanitizeExternalHtml } from './utils.js';
 import { genEntryId } from './data.js';
 import { saveEntries, clearEntries } from './storage.js';
@@ -641,7 +641,7 @@ function toggleSpinners(active) {
  * 실제 동기화 한 번. 이 모듈 밖에서는 직접 부르지 않는다.
  * 밖에서는 syncNow() / syncSoon() / pullFromDrive() 세 가지만 쓴다.
  */
-async function saveToDrive(pullOnly = false, promptOnConflict = false) {
+async function saveToDrive(pullOnly = false) {
     if (localStorage.getItem('is_faith_logged_in') !== 'true') { setSyncStatus('off'); return false; }
     // 구글 스크립트가 아직 없으면(오프라인으로 시작 등) 여기서 예외가 났다.
     // 준비되면 initGoogleDrive가 이어서 동기화하므로 지금은 대기로만 표시한다 (오프라인이면 '오프라인' 표시).
@@ -740,70 +740,59 @@ async function saveToDrive(pullOnly = false, promptOnConflict = false) {
         const editableMode = state.currentViewMode === 'default' || state.currentViewMode === 'book-edit';
         const editingActive = editorOpen && editableMode && state.editingId != null;
 
-        // --- 충돌 감지: 편집 중인 글이 다른 기기에서 먼저 수정되었으면 처리 ---
+        // --- 편집 중인 글을 다른 기기가 먼저 고쳤을 때: 두 판을 모두 남긴다 ---
+        // 예전에는 '내 것으로 덮어쓰기 / 다른 기기 것 불러오기' 가운데 하나를 고르게 해서 어느 한쪽이 사라졌고,
+        // 받기만 하는 주기 동기화(pullOnly)에서는 아예 묻지도 않고 다음 업로드가 다른 기기의 판을 덮어썼다.
+        // 이제는 고르지 않는다.
+        //  - 내가 아직 아무것도 고치지 않았으면 → 새 판을 편집기에 불러온다 (잃을 것이 없다)
+        //  - 내가 고쳤으면 → 내 판은 그대로 편집기에 두고, 다른 기기의 판은 '동기화 충돌 사본'으로 따로 보관한다
         let skipUpload = pullOnly;
-        let conflictDeferred = false;   // 충돌 때문에 업로드를 미뤘는가 (완료로 표시하면 안 됨)
-        if (!pullOnly && cloudData && editingActive) {
+        const editCopies = [];
+        if (cloudData && editingActive) {
             const editId = state.editingId;
             const cloudItem = (cloudData.entries || []).find(e => e && e.id === editId);
-            const localItem = state.entries.find(e => e && e.id === editId);
+            const idx = state.entries.findIndex(e => e && e.id === editId);
+            const localItem = idx !== -1 ? state.entries[idx] : null;
             if (cloudItem && localItem) {
-                const cloudTime = new Date(cloudItem.modifiedAt || cloudItem.timestamp || 0).getTime();
-                const baseTime = state.editBaseModifiedAt || 0;
+                const tOf = it => new Date(it.modifiedAt || it.timestamp || 0).getTime();
+                const cloudTime = tOf(cloudItem);
+                const editBase = state.editBaseModifiedAt || 0;
                 const differs = cloudItem.body !== localItem.body
                     || cloudItem.title !== localItem.title
                     || cloudItem.subtitle !== localItem.subtitle
                     || !!cloudItem.isDeleted !== !!localItem.isDeleted
                     || !!cloudItem.isPurged !== !!localItem.isPurged
                     || cloudItem.category !== localItem.category;
-                // 내가 편집을 시작한 버전보다 클라우드가 더 최신이고 내용도 다르면 충돌
-                if (cloudTime > baseTime && differs) {
-                    if (promptOnConflict) {
-                        // confirm()이 동기적으로 블로킹되는 동안 워치독이 오발동하지 않도록 잠시 해제
-                        if (syncTimeoutTimer) { clearTimeout(syncTimeoutTimer); syncTimeoutTimer = null; }
-                        const overwrite = confirm('이 글이 다른 기기에서 먼저 수정되었습니다.\n\n[확인] 내 변경 내용으로 덮어쓰기\n[취소] 다른 기기의 내용 불러오기 (내 변경은 취소됩니다)');
-                        // 워치독 재무장
-                        syncTimeoutTimer = setTimeout(() => {
-                            if (runId === syncRunId && isSyncing) { isSyncing = false; toggleSpinners(false); }
-                        }, 30000);
-                        if (runId !== syncRunId) {
-                            // confirm 동안 다른 실행이 점유 → 이번 업로드는 포기 (중복 업로드 방지)
-                            skipUpload = true;
-                        } else if (overwrite) {
-                            // 내 버전이 병합에서 이기도록 수정 시각을 최신으로, 기준 시각도 함께 맞춤
-                            // (업로드가 실패해도 로컬과 기준이 어긋나 충돌을 놓치는 일이 없도록)
-                            localItem.modifiedAt = new Date().toISOString();
-                            state.editBaseModifiedAt = new Date(localItem.modifiedAt).getTime();
-                        } else {
-                            // 다른 기기 내용 채택 → 로컬을 클라우드 버전으로 교체하고 이번엔 업로드 생략
-                            const idx = state.entries.findIndex(e => e && e.id === editId);
-                            if (idx !== -1) state.entries[idx] = cloudItem;
-                            state.editBaseModifiedAt = cloudTime;
-                            reloadEntryIntoEditor(cloudItem);
-                            skipUpload = true;
-                        }
-                    } else {
-                        // 자동저장/백그라운드 등: 묻지 않고 업로드 보류 (양쪽 보존, 다음 명시적 저장에서 확인)
-                        skipUpload = true;
-                        conflictDeferred = true;
-                        // 방금 읽은 클라우드 버전을 '확인함'으로 기록해 두면, 다음 동기화는 클라우드를
-                        // 다시 읽지 않아 충돌 검사를 건너뛰고 내 버전으로 그대로 덮어쓴다(다른 기기 편집 유실).
-                        // 다음 실행에서 다시 읽고 다시 검사하도록 기록을 지운다.
-                        lastCloudModifiedTime = null;
+                // 내가 이 판을 연(또는 마지막으로 올린) 뒤에 다른 기기가 고쳤다
+                if (differs && cloudTime > editBase) {
+                    const touched = tOf(localItem) > editBase || hasPendingEdit();
+                    const tomb = cloudItem.isDeleted || cloudItem.isPurged;
+                    if (!touched && !tomb) {
+                        state.entries[idx] = cloudItem;
+                        reloadEntryIntoEditor(cloudItem);
+                    } else if (touched && !tomb) {
+                        const nowISO = new Date().toISOString();
+                        const copy = { ...cloudItem, id: genEntryId(), title: (cloudItem.title || '제목 없음') + ' (동기화 충돌 사본)', timestamp: nowISO, modifiedAt: nowISO };
+                        state.entries.push(copy);
+                        editCopies.push(copy);
+                        // 내 판이 병합에서 이기도록 하고, 같은 충돌을 다시 잡지 않게 기준을 옮긴다
+                        localItem.modifiedAt = nowISO;
+                        state.editBaseModifiedAt = new Date(nowISO).getTime();
                     }
+                    // 다른 기기가 지운 글을 내가 고치고 있었으면 내 판을 남긴다 (지운 것보다 쓴 글을 지킨다)
                 }
             }
         }
 
         if (cloudData) {
-            // 편집 중인 글은 병합으로 덮어쓰지 않도록 보호 (충돌은 확인창으로만 해소)
+            // 편집 중인 글은 병합으로 덮어쓰지 않도록 보호 (충돌은 위에서 사본으로 남긴다)
             const protectedId = editingActive ? state.editingId : null;
             const baseMap = loadSyncBase();
             // 업로드 전에 기준점을 확정 저장하면, 업로드가 실패했을 때 '클라우드=내 로컬'이라고
             // 잘못 기록되어 미전송 편집이 다음 병합에서 충돌로 인식되지 못하고 조용히 사라진다.
             // 그래서 병합 전 상태를 백업해 두고, 업로드 성공 후에만 확정한다.
             baseSnapshot = JSON.stringify(baseMap);
-            const conflictBox = [];
+            const conflictBox = [...editCopies];
             state.entries = mergeEntries(state.entries, cloudData.entries || [], protectedId, baseMap, conflictBox);
             if (conflictBox.length > 0) {
                 // 충돌 사본이 생겼으면 다른 기기에도 전파되도록 업로드를 강제
@@ -830,7 +819,7 @@ async function saveToDrive(pullOnly = false, promptOnConflict = false) {
             refreshEditorContent();
         }
 
-        // pullOnly(주기 폴링) 또는 충돌 시 '다른 기기 내용 불러오기'를 택한 경우 업로드 생략
+        // pullOnly(주기 폴링)는 업로드 생략 (충돌 사본이 생겼으면 위에서 올리도록 바꾼다)
         if (!skipUpload) {
             // 올릴 내용이 지난번과 똑같으면 올리지 않는다.
             // 사진이 본문에 들어 있어 파일이 수 MB~수십 MB인데, 예전에는 탭을 전환해
@@ -864,8 +853,6 @@ async function saveToDrive(pullOnly = false, promptOnConflict = false) {
             sentTimes.forEach((t, id) => { bMap[id] = t; });
             saveSyncBase();
         }
-        // 충돌로 업로드를 미뤘으면 '동기화 완료'가 아니다 (아직 올라가지 않은 편집이 있음)
-        if (conflictDeferred && skipUpload) { setSyncStatus('pending'); return false; }
     };
 
     const rollbackSyncBase = () => {
@@ -926,7 +913,7 @@ async function saveToDrive(pullOnly = false, promptOnConflict = false) {
 // 예전 이름(syncFromDrive)은 인자에 따라 올리기도 해서 호출부마다 의미가 달랐다.
 // 다만 못 올린 변경이 남아 있으면 이번에 올리기까지 한다. 예전에는 업로드가 실패한 뒤에도
 // 받기만 성공하면 점이 초록(동기화 완료)으로 바뀌어, 이 기기에만 있는 글이 있는데도 다 된 것처럼 보였다.
-export async function pullFromDrive() { await saveToDrive(!unsentChanges, false); }
+export async function pullFromDrive() { await saveToDrive(!unsentChanges); }
 
 /* ── 클라우드로 보내는 유일한 입구 ──────────────────────────────────
  *
@@ -944,10 +931,10 @@ export async function pullFromDrive() { await saveToDrive(!unsentChanges, false)
 let cloudSyncTimer = null;
 const CLOUD_SYNC_DELAY = 2000;   // 입력이 멈춘 뒤 올리기까지 (짧을수록 다른 기기에 빨리 반영된다)
 
-export function syncNow(promptOnConflict = false) {
+export function syncNow() {
     if (cloudSyncTimer) { clearTimeout(cloudSyncTimer); cloudSyncTimer = null; }
     if (localStorage.getItem('is_faith_logged_in') !== 'true') return Promise.resolve(false);
-    return saveToDrive(false, promptOnConflict).catch(err => {
+    return saveToDrive(false).catch(err => {
         console.error('동기화 실패:', err);
         return false;
     });
@@ -960,8 +947,7 @@ export function syncSoon(delay = CLOUD_SYNC_DELAY) {
     if (cloudSyncTimer) clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(() => {
         cloudSyncTimer = null;
-        // 자동 업로드는 충돌 시 묻지 않고 보류 (다음 명시적 저장에서 확인)
-        syncNow(false);
+        syncNow();
     }, delay);
 }
 
@@ -1040,7 +1026,7 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
         const cld = cloudMap.get(id);
         if (loc && !cld) { resultMap.set(id, loc); return; }            // 로컬에만 있음(새 글)
         if (!loc && cld) { resultMap.set(id, cld); baseMap[id] = cld.modifiedAt || cld.timestamp || ''; return; } // 클라우드에만 → 채택
-        if (id === protectedId) { resultMap.set(id, loc); return; }     // 편집 중인 글은 로컬 유지(확인창이 처리)
+        if (id === protectedId) { resultMap.set(id, loc); return; }     // 편집 중인 글은 로컬 유지(충돌은 saveToDrive가 사본으로 남긴다)
 
         // category까지 비교해야 '주제 재배정'만 바뀐 경우도 최신본이 채택된다
         // (빠뜨리면 기기마다 서로 다른 분류를 영구히 유지하게 된다)
@@ -1060,7 +1046,8 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
         const localChanged = baseT !== null && tOf(loc) !== baseT;
         const cloudChanged = baseT !== null && tOf(cld) !== baseT;
 
-        if (baseT !== null && localChanged && cloudChanged) {
+        // 기준값이 없으면(예전에 받은 글 등) 어느 쪽이 고쳤는지 모른다 — 덮어쓰지 말고 둘 다 남긴다
+        if (baseT === null || (localChanged && cloudChanged)) {
             // 진짜 충돌: 양쪽이 각자 수정 → 최신본을 채택하되 진 버전을 사본으로 보존(어느 내용도 잃지 않음)
             const localWins = tOf(loc) >= tOf(cld);
             const winner = localWins ? loc : cld;
@@ -1081,7 +1068,7 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
                 if (conflictBox) conflictBox.push(copy);
             }
         } else {
-            // 한쪽만 변경(또는 기준값 없음) → 최신본 채택(LWW)
+            // 한쪽만 변경 → 최신본 채택
             const winner = tOf(loc) >= tOf(cld) ? loc : cld;
             resultMap.set(id, winner);
             if (winner === cld) baseMap[id] = cld.modifiedAt || cld.timestamp || '';

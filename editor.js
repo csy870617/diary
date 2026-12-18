@@ -393,6 +393,11 @@ export async function triggerAutoSave() {
  * 그래서 탭이 닫히는 순간(pagehide)에도 반환을 기다리지 않고 곧바로
  * 업로드를 시작할 수 있다.
  */
+/** 아직 저장되지 않은(자동 저장을 기다리는) 편집이 있나 — 동기화가 편집 중인 글을 바꿔도 되는지 볼 때 쓴다 */
+export function hasPendingEdit() {
+    return !!autoSaveTimer;
+}
+
 export function flushPendingEdit() {
     if (!autoSaveTimer) return Promise.resolve(false);
     clearTimeout(autoSaveTimer);
@@ -2747,7 +2752,7 @@ export function refreshEditorContent() {
         const emptyTitleSaved = !editTitle.value && latestEntry.title === '제목 없음';
         if (editTitle.value !== latestEntry.title && !emptyTitleSaved) editTitle.value = latestEntry.title || '';
         if (editSubtitle.value !== latestEntry.subtitle) editSubtitle.value = latestEntry.subtitle || '';
-        // 편집 가능한 모드에서는 본문을 자동 교체하지 않음 (편집 중인 글 보호 — 충돌은 확인창으로만 해소)
+        // 편집 가능한 모드에서는 본문을 자동 교체하지 않음 (편집 중인 글 보호 — 충돌은 동기화가 사본으로 남긴다)
         // 책 모드에서는 정리된 형태로 비교해 불필요한 재설정(커서/스크롤 흔들림) 방지
         if (!isEditableMode && getCleanBodyHtml(editBody) !== latestEntry.body) {
             editBody.innerHTML = sanitizeEntryHtml(latestEntry.body || '');
@@ -2787,15 +2792,15 @@ export function toggleViewMode(mode) {
     const wasEditable = state.currentViewMode === 'default' || state.currentViewMode === 'book-edit';
     const willBeEditable = mode === 'default' || mode === 'book-edit';
     if (wasEditable && !willBeEditable && !state.isShareView) {
-        // 편집 종료는 의도된 동작이므로 충돌 시 확인창 표시
+        // 편집을 마치면 바로 올린다 (다른 기기와 충돌하면 두 판을 모두 남긴다 — drive.js)
         if (autoSaveTimer) {
             clearTimeout(autoSaveTimer);
             autoSaveTimer = null;
             saveEntry()
-                .then(() => syncNow(true))
+                .then(() => syncNow())
                 .catch(err => console.error('자동 저장 실패:', err));
         } else {
-            syncNow(true);
+            syncNow();
         }
     }
     state.currentViewMode = mode;
