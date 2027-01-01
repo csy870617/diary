@@ -298,7 +298,6 @@ const SPELL_RULES = [
     [/^(며칠|하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름|몇 ?년|몇 ?달|몇 ?주)만(에|이다|이야|이네|인데|이에요|입니다|이지|이구나)$/, '$1 만$2', "지난 시간을 나타내는 '만'은 의존 명사라 띄어 씁니다"],
     [/^새워(져|졌|진|질|지)/, '세워$1', "'세워지다'(세우다)로 씁니다 ('새우다'는 밤을 새우는 것)"],
     [/^생각컨[데대]/, '생각건대', "'생각하건대'가 줄어든 말은 '생각건대'입니다"],
-    [/^개였/, '갰', "기본형이 '개다'(날이 맑아지다)라서 '갰다·개었다'로 씁니다"],
     [/^개인(?=날|하늘|뒤|후)/, '갠', "기본형이 '개다'라서 '갠'으로 씁니다"],
     [/^애띤/, '앳된', "'앳되다'가 기본형이라 '앳된'으로 씁니다"],
     [/^염두해$/, '염두에', "'염두하다'라는 말은 없습니다 — '염두에 두다'로 씁니다"],
@@ -357,7 +356,7 @@ const SPELL_RULES = [
     [/슴니(다|까)$/, '습니$1', "'-습니다'가 맞는 말입니다"],
     // 받침 뒤의 '-읍니다'만 옛 맞춤법이다 (있읍니다 → 있습니다). '모으다 → 모읍니다'처럼 어간이 '으'로 끝나면 맞는 말
     [/([가-힣])읍니(다|까)$/, (m, a, b) => (hasJong(a) ? a + '습니' + b : m), "받침 뒤에서는 '-습니다'가 맞는 말입니다"],
-    [/^(배게|배개|베게)(?=를|가|는|에|도|만|위|커버|속|$)/, '베개', "'베개'가 표준어입니다"],
+    [/^(배게(?!$)|배개|베게)(?=를|가|는|에|도|만|위|커버|속|$)/, '베개', "'베개'가 표준어입니다"],
     [/^쉽상/, '십상', "'십상(十常)'이 맞는 말입니다"],
     [/^희노애락/, '희로애락', "'희로애락(喜怒哀樂)'이 맞는 말입니다"],
     [/^어짜피/, '어차피', "'어차피(於此彼)'가 맞는 말입니다"],
@@ -365,7 +364,7 @@ const SPELL_RULES = [
     [/^제작년(?!도)/, '재작년', "'재작년(再昨年)'이 맞는 말입니다"],
     // '제단'(제물을 바치는 단)은 명사로만 쓴다 — '-하다'가 붙은 것은 '재단(裁斷)하다'(자르다·옳고 그름을 가리다)
     // ('제단하나'처럼 '하나'(수)를 붙여 쓴 것은 그대로)
-    [/^제단(?=하(?!나)|해|했|한|할|함|합)/, '재단', "자르거나 옳고 그름을 가리는 것은 '재단(裁斷)하다'입니다 ('제단'은 제물을 바치는 단)"],
+    [/^제단(?=하(?!나|고$)|해|했|한|할|함|합)/, '재단', "자르거나 옳고 그름을 가리는 것은 '재단(裁斷)하다'입니다 ('제단'은 제물을 바치는 단)"],
     [/^해매(?=[다고는며어었이지게])/, '헤매', "'헤매다'가 표준어입니다"],
     [/^내노라/, '내로라', "'내로라하다'가 표준어입니다"],
     [/^(개구|멋|겁|욕심|고집|수다|거짓말|심술|허풍|깍|변덕|주정|트집|말썽|게으름)장이/, '$1쟁이', "'-장이'는 기술자에게만 쓰고, 그 밖에는 '-쟁이'로 씁니다"],
@@ -413,8 +412,8 @@ const SPELL_RULES = [
     [/(할|볼|올|될|쉴|뛸)라고$/, (m, a) => ({ 할: '하', 볼: '보', 올: '오', 될: '되', 쉴: '쉬', 뛸: '뛰' })[a] + '려고', "'-려고'가 맞는 말입니다 (하려고·보려고)"],
     [/^껍니다$/, '겁니다', "'것입니다'가 줄어든 말은 '겁니다'입니다"],
     [/([가-힣])껍니다$/, (m, a) => (endsWithL(a) ? a + ' 겁니다' : m), "'것입니다'가 줄어든 말은 '겁니다'로 적고 앞말과 띄어 씁니다"],
-    [/([가-힣])껄(요)?$/, (m, a, b) => (endsWithL(a) ? a + '걸' + (b || '') : m), "'-ㄹ걸'은 예사소리로 적습니다"],
-    [/^햇(어|다|는|지|고|으니|을|던|더|네|죠|잖)/, '했$1', "'하다'의 지난 꼴은 '했-'으로 적습니다"],
+    [/([가-힣])껄(요)?$/, (m, a, b) => (endsWithL(a) && a !== '껄' ? a + '걸' + (b || '') : m), "'-ㄹ걸'은 예사소리로 적습니다"],
+    [/^햇(어|다|는|지|고(?!구마|사리|추)|으니|을|던|더|네|죠|잖)/, '했$1', "'하다'의 지난 꼴은 '했-'으로 적습니다"],
     [/^갓(다|어|는데|지|던|더|네|으니)/, '갔$1', "'가다'의 지난 꼴은 '갔-'으로 적습니다"],
     [/(으로|로)써의$/, '$1서의', "자격을 나타낼 때는 '-로서'입니다"],
     [/([가-힣])기위(해|한|하여|해서)$/, '$1기 위$2', "'-기 위해'의 '위하다'는 띄어 씁니다"],
@@ -669,7 +668,7 @@ function tableFix(core) {
         return { to: right + fitParticle(right, rest), why, kind: kind === '표준어' ? '표준어' : '맞춤법' };
     }
     for (const [wrong, right, kind, why] of WORD_TABLE) {
-        if (!core.startsWith(wrong)) continue;
+        if (!core.startsWith(wrong) || (wrong === '타올' && /^타올[라랐]/.test(core))) continue;   // '불길이 타올랐다'는 타오르다
         const to = right + fitParticle(right, core.slice(wrong.length));
         const reason = why || (kind === '외래어' ? `외래어 표기법에 따라 ${obj(right)} 씁니다`
             : kind === '사이시옷' ? `사이시옷을 적어 ${subj(right)} 맞는 말입니다` : `${subj(right)} 표준어입니다`);
@@ -693,6 +692,7 @@ const GEOT_NOUNS = new Set(['탈것', '들것', '날것', '물것']);
  * next: 다음 낱말 ('할수 있다'처럼 둘로 나뉜 경우를 보려고)
  */
 function depNounSpacing(core, next) {
+    if (/^(갈릴리|벌건|그럴듯[하한해했합함])/.test(core)) return null;   // '갈릴 리가'·'벌 건'·'그럴 듯하다'가 아니라 한 낱말이다
     for (let k = 1; k < core.length; k++) {
         const before = core[k - 1];
         if (!(endsWithL(before) || before === '을')) continue;
@@ -774,7 +774,7 @@ function countSpacing(core) {
 /** -ㄹ께 → -ㄹ게, -ㄹ껄 → -ㄹ걸 (끝에 오는 어미) */
 function willEnding(core) {
     const m = /^(.*)([께껄])(요)?$/.exec(core);
-    if (!m || !m[1] || !endsWithL(m[1][m[1].length - 1])) return null;
+    if (!m || !m[1] || core === '껄껄' || !endsWithL(m[1][m[1].length - 1])) return null;
     // '분들께·형제들께'의 '께'는 높이는 조사다 ('내가 들께'처럼 '들' 하나만 쓴 것은 고친다)
     if (m[2] === '께' && !m[3] && m[1].length >= 2 && m[1].endsWith('들')) return null;
     const fixed = m[2] === '께' ? '게' : '걸';
@@ -838,11 +838,12 @@ function negationSpacing(core) {
 
 /** 한 낱말 안의 띄어쓰기를 차례로 고친다 (먹고싶지않다 → 먹고 싶지 않다) → { parts, whys } */
 // '-는 데'(일·경우를 뜻하는 의존 명사): '하는데 시간이 걸렸다' → '하는 데'. 이어 주는 '-는데'(가는데 비가 왔다)와는 뒷말로 가른다.
-const DE_NEXT = /^(필요|도움|시간이|시간을|시간은|시간도|돈이|돈을|돈도|비용|힘이|힘을|힘든|어려움|목적|사용|쓰이|쓰였|쓰여|걸렸|걸린|걸리|걸려|들었|든다|드는|이바지|기여|효과|중요|열중|집중|몰두|전념|성공|실패|주력|급급|익숙|서툴|능숙|정성을|공을|애를|최선을|한몫|보탬|큰 도움|문제가|문제는|지장)/;
+const DE_NEXT = /^(필요|도움|어려움|목적|사용|쓰이|쓰였|쓰여|걸렸|걸린|걸리|걸려|들었|든다|드는|이바지|기여|효과|중요|열중|집중|몰두|전념|성공|실패|주력|급급|익숙|서툴|능숙|정성을|공을|애를|최선을|한몫|보탬|큰 도움|지장)/;
 function deSpacing(core, next) {
+    if (/가운데/.test(core)) return null;   // '가운데에'는 한 낱말
     const m = /^(.+[는은])데(에|에는|에도|도|만|는)?$/.exec(core) || /^(.+[가-힣])데(에|에는|에도)$/.exec(core);
     if (!m || m[1].length < 2) return null;
-    if (!m[2] && !DE_NEXT.test(next || '')) return null;
+    if (!m[2] && (!DE_NEXT.test(next || '') || /은데$/.test(core))) return null;   // '가고 싶은데 돈이 없다'는 이어 주는 말
     if (m[2] && !/^(에|에는|에도)$/.test(m[2]) && !DE_NEXT.test(next || '')) return null;
     const last = m[1][m[1].length - 1];
     if (!/[는은]$/.test(m[1]) && jongOf(last) !== JONG_N) return null;
@@ -918,6 +919,16 @@ export function fixKoreanWord(core, prev, next) {
     const pieces = cur.split(' ');
     const spaced = pieces.map((p, i) => spaceWord(p, i === pieces.length - 1 ? next : pieces[i + 1]));
     if (spaced.some(s => s.parts.length > 1)) apply({ to: spaced.map(s => s.parts.join(' ')).join(' '), whys: spaced.flatMap(s => s.whys) });
+    // 날이 개다: '비가 개였다' → 갰다 ('순한 개였다·세 개였다'는 짐승이나 세는 말이라 그대로 둔다)
+    if (/^개였/.test(cur) && /^((날|날씨|비|하늘|눈|안개|구름|장마|장맛비|소나기)(이|가|은|는|도)|활짝|맑게|말끔히|화창하게|금방|금세|곧|완전히)$/.test(prev || '')) {
+        apply({ to: '갰' + cur.slice(2), why: "기본형이 '개다'(날이 맑아지다)라서 '갰다·개었다'로 씁니다" });
+    }
+    // '배게'는 '간이 잘 배게'(배다)일 수 있어 뒷말이 베개와 어울릴 때만
+    if (cur === '배게' && /^(베|배고|커버|속|위|밑|옆|하나|두|세|없|가져|사|샀)/.test(next || '') && !/(이|가|잘|깊이|푹|골고루)$/.test(prev || '')) {
+        apply({ to: '베개', why: "'베개'가 표준어입니다" });
+    }
+    // '옷을 제단하고' → 재단 ('제단하고 성막을'의 '하고'는 조사)
+    if (cur === '제단하고' && /[을를]$/.test(prev || '')) apply({ to: '재단하고', why: "자르거나 옳고 그름을 가리는 것은 '재단(裁斷)하다'입니다 ('제단'은 제물을 바치는 단)" });
     // 홀로 쓴 대답 '아니오' → '아니요' ('책이 아니오.'처럼 풀이말이면 앞말이 있다)
     if (cur === '아니오' && !prev && !next) apply({ to: '아니요', why: "대답하는 말은 '아니요'입니다 ('아니오'는 '아니다'의 끝맺는 꼴)" });
     // '다행이 큰 병은 아니었다'처럼 부사로 쓴 '다행이' → '다행히' ('다행이 아니다'는 그대로)
@@ -1129,6 +1140,30 @@ const CONFUSABLES = [
 // 앞말 표는 한 번만 만들어 둔다
 for (const c of CONFUSABLES) c.near = new RegExp(c.obj ? C(c.obj).source + OBJ : c.subj ? C(c.subj).source + SUBJ : C(c.loc).source + LOC);
 
+/**
+ * 앞의 세 낱말에 짝이 되는 말이 있는가 — 가장 가까운 목적어·주어까지만, 그리고 앞 마디의 풀이말을 넘지 않고 본다.
+ * ('밤을 새워 계획을 세웠다'의 '밤을', '눈이 오고 바람이 불었다'의 '눈이'는 다른 풀이말의 짝이다)
+ */
+function pairedBefore(c, before) {
+    for (const x of before) {
+        if (!x) return false;
+        if (c.near.test(x)) return true;
+        if (c.obj ? /[을를]$/.test(x) && !NOT_OBJECT.test(x) : c.subj ? /[가-힣]가$/.test(x) || (/[가-힣]이$/.test(x) && !/^(많이|같이|깊이|높이|굳이|더욱이|일찍이|가까이|길이|깨끗이|곰곰이|틈틈이)$/.test(x)) : false) return false;
+        if (x.length >= 2 && !ADVERBS.has(x) && (/(고|며|면서|면|니|니까|서|다가|는데|지만|도록)$/.test(x) || /[아어여워와춰쳐셔려겨켜져혀]$/.test(x))) return false;
+    }
+    return false;
+}
+
+// '-하다'의 꼴 — '하염없이·하늘이·하루가·하교하는·한 사람씩'을 '하다'로 잘못 보지 않게 꼴을 하나하나 적는다
+const HA_FORM = /^(하(다|고|는|지|면|며|니|더|던|기|게|려|였|여|자|겠|네$|네요|죠|느|도록|거나|셨|시|십|신|실|세|길)|했|해$|해(서|요|도|야|라|지|버|주|줬|줘|본|봤|보)|한$|한다|할$|할(까|지|게|걸|거|것|수)|합니|합시|함$)/;
+// 세는 말 ('한 사람·한 번'의 '한'은 수)
+const COUNT_UNIT = /^(사람|명|분|번|마디|걸음|시간|줄|줄기|방울|권|개|달|주|해|살|쪽|곳|가지|마리|송이|장|잔|그루|아이|여자|남자|소녀|소년|청년|구절|말씀)/;
+const isDo = (word, next) => HA_FORM.test(word) && !(word === '한' && COUNT_UNIT.test(next || ''));
+// 뒤의 명사를 꾸미는 말인가 ('큰 은혜 받고·좋은 선택 하셨다'는 명사가 꾸밈을 받아 띄운 그대로 맞다)
+// '오늘은·저는'처럼 조사 '은·는'이 붙은 말은 아니다
+const MODIFIER = /^(한|두|세|몇|그|이|저|첫|큰|새|헌|온|내|네|제|남|그런|이런|저런|어떤|무슨|여러|모든|별|온갖|다른|많은|작은|좋은|깊은|높은|같은|짧은|넓은|싫은|남은|받은|밝은|맑은|젊은|늙은|붉은|굳은|옳은|적은|나은|검은)$|의$|[가-힣](한|운|된|던|쁜|른|린|진|친|인|있는|없는|하는|되는|주는|주신|하신|보는|싶은|않은|않는|지는|스런)$/;
+const modifies = (word) => !!word && MODIFIER.test(word) && !ADVERBS.has(word);
+
 /** 문맥을 보고 고칠 말 → { to, why, kind: '문맥' } | null */
 export function contextFix(core, ctx) {
     const { prev = '', prev2 = '', prev3 = '', next = '', others = [], objectBefore = false } = ctx;
@@ -1153,13 +1188,14 @@ export function contextFix(core, ctx) {
         // 주어를 보고 고르는 짝(햇빛이 비치다 · 문이 닫히다 · 눈이 부시다 …)은 '-을/-를'을 받으면 본디 말이 맞다
         // (달이 호수를 비춘다 · 빛이 어둠을 부순다 · 햇살이 방 안을 비춘다)
         if (c.subj && objectBefore) continue;
-        if (!before.some(x => x && c.near.test(x))) continue;
+        if (/^때/.test(core) && endsWithL(prev[prev.length - 1] || '가')) continue;   // '기도할 때는'의 '때'
+        if (!pairedBefore(c, before)) continue;
         const to = swapStem(core, c.swap);
         if (to && to !== core) return out(to, c.why);
     }
     // 체(척)·채(그대로): '모르는 채 했다' → 체, '신은 체로' → 채로
     const adnominal = /[가-힣]$/.test(prev) && (jongOf(prev[prev.length - 1]) === JONG_N || /[는던]$/.test(prev));
-    if (adnominal && core === '채' && /^(하|했|해|한|할|합|함)/.test(next)) return out('체', "그럴듯하게 꾸미는 것은 '체'(척)입니다 ('채'는 그 상태 그대로)");
+    if (adnominal && core === '채' && isDo(next) && next !== '한') return out('체', "그럴듯하게 꾸미는 것은 '체'(척)입니다 ('채'는 그 상태 그대로)");
     if (adnominal && /^체(로|로는|로도)$/.test(core)) return out('채' + core.slice(1), "그 상태 그대로인 것은 '채'입니다 ('체'는 척)");
     // 한참(오랫동안)·한창(가장 활발할 때)
     if (core === '한창' && /^(기다|걸었|걸어|걷|동안|후|뒤|만에|있다가|지나|생각|고민|웃었|울었|찾았|헤맸|헤매|서|앉아|쳐다)/.test(next)) {
@@ -1175,6 +1211,12 @@ export function contextFix(core, ctx) {
     // '-는 데' + 걸린 시간·든 돈: '이 일을 하는데 3시간 걸렸다' → '하는 데' (같은 문장에 '걸리다·들다'가 있을 때만)
     if (/^.+[는은]데$/.test(core) && /^([0-9]+ ?(시간|분|초|일|주|달|개월|년|원|만)|몇|며칠|하루|한참|많은|꽤|오랜|적지)/.test(next)
         && others.some(x => /^(걸렸|걸린|걸리|걸려|걸릴|들었|든다|드는|들어|들|소요|필요|쓰였|썼|허비)/.test(x))) {
+        return { to: core.slice(0, -1) + ' 데', why: "일이나 경우를 뜻하는 '데'는 의존 명사라 앞말과 띄어 씁니다", kind: '띄어쓰기' };
+    }
+    // '기도하는데 시간이 걸렸다' → '하는 데' ('기도하는데 시간이 없다'는 이어 주는 말이라 그대로)
+    if (/^.+는데$/.test(core) && jongOf(core[core.length - 3] || '가') !== JONG_SS
+        && ((/^(시간|돈|비용|힘)(이|을|은|도)?$/.test(next) && others.some(x => /^(걸렸|걸린|걸리|걸려|걸릴|들었|들어$|들어간|들어갔|든다|드는|들$|소요|필요|쓰였|썼|쓰인|쓰고|쓴|들인|들였|허비)/.test(x)))
+            || (/^문제(가|는)$/.test(next) && others.some(x => /^(없|있)/.test(x))))) {
         return { to: core.slice(0, -1) + ' 데', why: "일이나 경우를 뜻하는 '데'는 의존 명사라 앞말과 띄어 씁니다", kind: '띄어쓰기' };
     }
     // 사달(사고)·사단(일의 실마리)
@@ -1387,6 +1429,16 @@ function bibleFix(q) {
     return null;
 }
 
+/** '짐을 나누어 지는'처럼 앞에 '-을/-를'이 있으면 '지다'는 등에 지는 것이다 ('-어지다'는 목적어를 받지 않는다) */
+function carried(words, i) {
+    for (let k = i - 1; k >= 0 && k >= i - 3; k--) {
+        const x = words[k].core;
+        if (/[가-힣][을를]$/.test(x)) return true;
+        if (/(고|며|서|니|면|는데|지만)$/.test(x) || words[k].b !== words[k].cb) return false;
+    }
+    return false;
+}
+
 export function pairRules(words) {
     const out = [];
     // 성경 구절(옛말 꼴이 있는 줄)은 본문의 띄어쓰기를 그대로 둔다 ('그 날로 족하니라', '그 중의 제일은')
@@ -1399,7 +1451,7 @@ export function pairRules(words) {
             if (p.core.toLowerCase() === w.core.toLowerCase() && EN_DUP.has(w.core.toLowerCase())) push(p.core, '같은 낱말을 두 번 썼습니다');
             continue;
         }
-        if (w.lang === 'ko' && p.core && BOUND.test(w.core) && p.lang !== 'en') { push(p.core + w.core, `${topic(w.core.replace(BOUND, '$1'))} 앞말에 붙여 씁니다`); continue; }
+        if (w.lang === 'ko' && p.core && BOUND.test(w.core) && p.lang !== 'en' && !/^에서[를을가이]$/.test(w.core)) { push(p.core + w.core, `${topic(w.core.replace(BOUND, '$1'))} 앞말에 붙여 씁니다`); continue; }
         if (w.lang === 'ko' && /^씩(은|만|이라도)?$/.test(w.core) && COUNTABLE.test(p.core)) { push(p.core + w.core, "'-씩'은 앞말에 붙여 씁니다"); continue; }
         if (w.lang === 'ko' && /^째(로|는|도|야)?$/.test(w.core) && ORDINAL_UNIT.test(p.core)) { push(p.core + w.core, "'-째'는 앞말에 붙여 씁니다"); continue; }
         if (p.lang === 'ko' && /[가-힣]지$/.test(p.core) && jongOf(p.core[p.core.length - 2]) === JONG_N && !WHETHER.test(p.core)
@@ -1409,7 +1461,9 @@ export function pairRules(words) {
             continue;
         }
         if (p.lang !== 'ko' || w.lang !== 'ko') continue;
-        const one = !scripture && ONE_WORD_AFTER[p.core] && ONE_WORD_AFTER[p.core].find(x => w.core.startsWith(x) && (w.core === x || PARTICLE_TAIL.test(w.core.slice(x.length))));
+        // '그 새가·그 새를'은 날짐승일 수 있다 ('그새 많이 컸다'·'그새를 못 참고'만 한 낱말)
+        const bird = p.core === '그' && /^새(가|는|도|의|를)$/.test(w.core) && !(w.core === '새를' && /^못/.test(words[j + 1] ? words[j + 1].core : ''));
+        const one = !scripture && !bird && ONE_WORD_AFTER[p.core] && ONE_WORD_AFTER[p.core].find(x => w.core.startsWith(x) && (w.core === x || PARTICLE_TAIL.test(w.core.slice(x.length))));
         if (one) { push(p.core + w.core, `${topic(p.core + one)} 한 낱말이라 붙여 씁니다`); continue; }
         // 성경 책 이름을 띄어 쓴 것 (고린도 후서 → 고린도후서). 앞부분이 한 낱자 틀린 것도 (고리도 후서 → 고린도후서)
         // ('누가 복음을 전했나'의 '누가'는 '누구가'일 수 있어, 뒤에 장·절이나 '말씀'이 올 때만 붙인다)
@@ -1420,13 +1474,13 @@ export function pairRules(words) {
                 const head = b.slice(0, -suffix.length);
                 const cited = /^[0-9]/.test(nextCore) || /^말씀/.test(nextCore) || particle === '말씀';
                 // 한 글자 뒷부분(서·기·상·하)은 흔한 말이라(요한이 서 있었다) 장·절·'말씀'이나 '-을·-의·-에'가 붙을 때만
-                if (suffix.length === 1 && !cited && !/^(을|를|의|에|에서)$/.test(particle)) return false;
+                if (suffix.length === 1 && !cited && (!/^(을|를|의|에|에서)$/.test(particle) || /^(받|타|주|줬|드리|드렸)/.test(nextCore))) return false;   // '사무엘 상을 받았다'의 '상'은 상(賞)
                 if (p.core === head) return b !== '누가복음' || cited;
-                return suffix.length >= 2 && jamoDiff(p.core, head) === 1;
+                return suffix.length >= 2 && p.core !== '누구' && jamoDiff(p.core, head) === 1;
             })());
             if (book) {
                 const exact = p.core === book.slice(0, -suffix.length);
-                push(book + particle, exact ? `성경 책 이름 '${book}'은 붙여 씁니다` : `성경 책 이름은 '${book}'입니다 (붙여 씁니다)`);
+                push(book + particle, exact ? `성경 책 이름 ${topic(book)} 붙여 씁니다` : `성경 책 이름은 '${book}'입니다 (붙여 씁니다)`);
                 continue;
             }
         }
@@ -1434,7 +1488,8 @@ export function pairRules(words) {
         // 앞말이 '-아/-어'로 끝나는 풀이말이어야 한다 — '올해 지는 해'의 '올해'처럼 명사인 것(올해의)은 그대로 (사전으로 확인)
         if (!scripture && JI_FORMS.test(w.core) && isSyllable(p.core[p.core.length - 1])) {
             const [, v, jj] = partsOf(p.core[p.core.length - 1]);
-            if (!jj && 'ㅏㅓㅕㅐㅘㅝㅙ'.includes(v) && (p.core.length >= 2 || AO_ONE.has(p.core)) && !AO_CONTEST.test(p.core)) {
+            if (!jj && 'ㅏㅓㅕㅐㅘㅝㅙ'.includes(v) && (p.core.length >= 2 || AO_ONE.has(p.core)) && !AO_CONTEST.test(p.core)
+                && !/^((내|네|제|누|나)가|애써|일부러)$/.test(p.core) && (p.core === '이루어' || !carried(words, j - 1))) {
                 out.push({ i: j - 1, j, to: p.core + w.core, why: "'-아/-어 지다'는 앞말에 붙여 씁니다 (희미해지다·좋아지다)",
                     valid: [p.core + w.core], invalid: [p.core + '의'] });
                 continue;
@@ -1445,7 +1500,8 @@ export function pairRules(words) {
         const suffix = /^(드리|드려|드렸|드린|드릴|드립|드림)/.test(w.core) ? DRI_NOUNS : /^(받|받아|받았)/.test(w.core) ? BAT_NOUNS : /^(당하|당해|당했|당한|당할|당합)/.test(w.core) ? DANG_NOUNS : null;
         const tail = (fixed) => (fixed && !/\s/.test(fixed.to) ? fixed : null);
         // ('한 말씀 드리겠습니다·감사의 말씀 드립니다'처럼 앞에서 꾸미는 말이 있으면 명사라 띄운 그대로 둔다)
-        const modified = words[j - 2] && /^(한|두|세|몇|그|이|저|그런|이런|저런|어떤|무슨|여러|모든|별|온갖)$|의$/.test(words[j - 2].core);
+        const modified = words[j - 2] && (modifies(words[j - 2].core)
+            || (p.core === '말씀' && /^(인사|감사|축하|격려|위로|권면|안내|당부|광고|부탁|환영)$/.test(words[j - 2].core)));
         if (suffix && suffix.has(p.core) && !modified) {
             const more = tail(fixKoreanWord(w.core, '', ''));
             push(p.core + (more ? more.to : w.core), `'-${w.core[0] === '드' ? '드리다' : w.core[0] === '받' ? '받다' : '당하다'}'는 앞말에 붙여 씁니다` + (more ? ' · ' + more.whys.join(' · ') : ''));
@@ -1456,7 +1512,7 @@ export function pairRules(words) {
         if (fj) { push(p.core + w.core, `${topic(fj[2] || p.core + w.core.slice(0, 1))} 한 낱말이라 붙여 씁니다`); continue; }
         // 꾸며 주는 말 + 듯·만·법·뻔·척·체 + 하다 → '듯하다' (올 듯하다·먹을 만하다·넘어질 뻔했다·아는 척했다)
         const before = words[j - 2] && words[j - 2].lang === 'ko' ? words[j - 2].core : '';
-        if (/^(듯|만|법|뻔|척|체)$/.test(p.core) && /^(하|했|한|할|합|해|함)/.test(w.core) && before && (endsWithL(before[before.length - 1])
+        if (/^(듯|만|법|뻔|척|체)$/.test(p.core) && (isDo(w.core, words[j + 1] && words[j + 1].core) || (p.core === '듯' && w.core === '하나')) && before && (endsWithL(before[before.length - 1])
             || (/^(듯|척|체)$/.test(p.core) && (jongOf(before[before.length - 1]) === JONG_N || /[는던]$/.test(before))))) {
             push(p.core + w.core, `'${p.core}하다'는 한 낱말이라 붙여 씁니다`);
             continue;
@@ -1469,12 +1525,17 @@ export function pairRules(words) {
         if (/[가-힣]$/.test(p.core) && endsWithL(p.core[p.core.length - 1]) && w.core === '게요') { push(p.core + w.core, "'-ㄹ게요'는 한 낱말로 붙여 씁니다"); continue; }
         if (p.core === '큰' && /^일(이다|이야|이에요|이네|났다|났어|났네|났구나|나|입니다)$/.test(w.core)) { push('큰' + w.core, "'큰일'(크게 걱정할 일)은 한 낱말입니다"); continue; }
         if (p.core === '가능한' && /^(빨리|많이|일찍|자주|짧게|적게|쉽게|크게|빠르게|신속히|조속히)$/.test(w.core)) { push('가능한 한 ' + w.core, "'할 수 있는 만큼'의 뜻은 '가능한 한'입니다"); continue; }
-        if (/^(조차|마저|커녕|은커녕|는커녕)(도|는|요)?$/.test(w.core) && !/[는은던]$/.test(p.core) && !ADVERBS.has(p.core)) { push(p.core + w.core, `${topic(w.core.replace(/(도|는|요)$/, ''))} 조사라 앞말에 붙여 씁니다`); continue; }
+        if (/^(조차|마저|커녕|은커녕|는커녕)(도|는|요)?$/.test(w.core) && !/[는은던을를에]$/.test(p.core) && !ADVERBS.has(p.core)) { push(p.core + w.core, `${topic(w.core.replace(/(도|는|요)$/, ''))} 조사라 앞말에 붙여 씁니다`); continue; }
         if (w.core === '마다' && !/^(않|안|하|했|한)/.test(words[j + 1] ? words[j + 1].core : '') && !/[는은던]$/.test(p.core)) { push(p.core + '마다', "'마다'는 조사라 앞말에 붙여 씁니다"); continue; }
         if ((/^(답게|답다|답고|다워|다웠)/.test(w.core) || (w.core === '답지' && /^(않|못)/.test(words[j + 1] ? words[j + 1].core : ''))) && p.core.length >= 2 && !/[는은던을]$/.test(p.core)) { push(p.core + w.core, "'-답다'는 앞말에 붙여 씁니다"); continue; }
-        if (w.core === '밖에' && !/^(그|이|저|수)$/.test(p.core) && /^(없|안|못|모르|몰라)/.test(words[j + 1] ? words[j + 1].core : '')) { push(p.core + '밖에', "'밖에'(오직)는 조사라 앞말에 붙여 씁니다"); continue; }
+        if (w.core === '밖에' && !/^(그|이|저|수|집|방|문|대문|창|창문|성|성문|울타리|담|건물|교회|교실|학교|마을|동네|차|가게|나라|도시|진영|장막)$/.test(p.core) && /^(없|안|못|모르|몰라)/.test(words[j + 1] ? words[j + 1].core : '')) { push(p.core + '밖에', "'밖에'(오직)는 조사라 앞말에 붙여 씁니다"); continue; }
         // 형용사 + '-지 않는' → '-지 않은' (좋지 않는 → 좋지 않은)
-        if (ADJ_JI.test(p.core) && /^않는/.test(w.core)) { push(p.core + ' 않은' + w.core.slice(2), "형용사 뒤에서는 '-지 않은'으로 씁니다"); continue; }
+        // ('키가 크지 않는다'의 '크다'는 자라는 것이라 동사다)
+        if (ADJ_JI.test(p.core) && /^않는/.test(w.core) && !(p.core === '크지' && /^않는(다|구|군)/.test(w.core))) {
+            const da = /^않는다/.test(w.core);
+            push(p.core + (da ? ' 않다' + w.core.slice(3) : ' 않은' + w.core.slice(2)), `형용사 뒤에서는 '-지 ${da ? '않다' : '않은'}'${da ? '로' : '으로'} 씁니다`);
+            continue;
+        }
         const only = /^(.+)뿐이$/.exec(p.core);
         if (only && /^(없|안|못|모르|몰라)/.test(w.core)) { push(only[1] + '밖에 ' + w.core, "뒤에 '없다·않다'가 오면 '-밖에'를 씁니다"); continue; }
         const pair2 = PAIR_FIXES.find(([a, b]) => a.test(p.core) && b.test(w.core));
@@ -1485,12 +1546,16 @@ export function pairRules(words) {
         }
         // '승려의 들고 있던' → '승려가 들고 있던': '-의' 뒤에는 명사가 와야 한다. 뒤가 이어 주는 풀이말이면 주어로 고친다
         // (사전으로 앞말이 명사이고 뒷말이 명사가 아닌지 확인한다 — '회사의 광고'처럼 '-고'로 끝나는 명사는 그대로)
-        const nominal = words[j + 1] && /[가-힣](음|기)(이|가|을|를|은|는|도|만|의|에|으로|이라고|이라는|이다)?$/.test(words[j + 1].core);
+        // '하나님의 크고 놀라운 계획'처럼 꾸미는 말이 이어지면 '-의'가 맞다 ('승려의 들고 있던'은 아니다)
+        const after = words[j + 1] ? words[j + 1].core : '';
+        const listed = /고$/.test(w.core) && after.length >= 2 && !/^(있|없|않)/.test(after) && (jongOf(after[after.length - 1]) === JONG_N || /는$/.test(after));
+        const nominal = listed || words[j + 1] && /[가-힣](음|기)(이|가|을|를|은|는|도|만|의|에|으로|이라고|이라는|이다)?$/.test(words[j + 1].core);
         if (/[가-힣]의$/.test(p.core) && p.core.length >= 3 && w.core.length >= 2 && SUBJ_NEXT.test(w.core) && !COPULA_LINK.test(w.core) && !nominal && !scripture) {
             const stem = p.core.slice(0, -1);
             const subj = stem + (hasJong(stem[stem.length - 1]) ? '이' : '가');
             out.push({ i: j - 1, j, to: subj + ' ' + w.core, why: "뒤에 오는 풀이말의 주어이므로 '-이/-가'를 씁니다 ('-의' 뒤에는 명사가 옵니다)",
-                valid: [p.core, subj, w.core], invalid: [w.core + '을', w.core + '를', w.core + '의'] });
+                valid: [p.core, subj, w.core], invalid: [w.core + '을', w.core + '를', w.core + '의',
+                    ...(/[가-힣]{2}지만$/.test(w.core) && !hasJong(w.core[w.core.length - 3]) ? [w.core.slice(0, -2) + '를'] : [])] });   // 본인의 자유지만
             continue;
         }
         if (p.core === '몇') {
@@ -1502,7 +1567,9 @@ export function pairRules(words) {
             push(p.core + '수록', "'-ㄹ수록'은 앞말에 붙여 씁니다");
         } else if (p.core === '수' && /^밖에(는|도)?$/.test(w.core)) {
             push('수' + w.core, "'밖에'는 조사라 앞말에 붙여 씁니다");
-        } else if (/지$/.test(p.core) && p.core.length >= 2 && NOT_AN.test(w.core)) {
+        } else if (/지$/.test(p.core) && p.core.length >= 2 && NOT_AN.test(w.core)
+            && !WHETHER.test(p.core) && !/(은지|할지|될지|갈지|올지|볼지|을지|일지)$/.test(p.core)   // '왜 그랬는지 안다'
+            && !/^(강아지|송아지|망아지|아버지|할아버지|편지|바지|휴지|반지|단지|돼지|도라지|항아리)$/.test(p.core)) {   // '강아지 안고'
             push(p.core + ' 않' + w.core.slice(1), "'-지 않다'의 '않-'은 '아니하-'가 줄어든 말입니다");
         } else if (/던지$/.test(p.core) && /^말던지/.test(w.core)) {
             push(p.core.replace(/던지$/, '든지') + ' ' + w.core.replace(/^말던지/, '말든지'), "고르는 뜻일 때는 '-든지'를 씁니다");
@@ -1516,7 +1583,7 @@ export function pairRules(words) {
 const DO_VERB = /^(하|해|했|합|한|할|함|되|돼|됐|된|될|됩|됨|시키|시켜|시켰|시킨|시킬|시킵)/;
 // 부사·이음말로 흔히 쓰여 '-하다'를 붙이면 다른 낱말이 되는 말 (각자 하고 ≠ 각자(刻字)하고, 위해 할 ≠ 위해(危害)할)
 const NOT_DO_NOUN = new Set(['각자', '위해', '위하여', '스스로', '각각', '저마다', '직접', '처음', '마지막', '사실', '실제', '대부분', '전부',
-    '일부', '대신', '역시', '다시', '정말', '진짜', '때문', '덕분', '모두', '서로', '다들', '이미', '아직', '오늘', '내일', '어제', '지금', '문제']);
+    '일부', '대신', '역시', '다시', '정말', '진짜', '때문', '덕분', '모두', '서로', '다들', '이미', '아직', '오늘', '내일', '어제', '지금', '문제', '대로', '매일', '사면']);
 
 /**
  * 붙여 써야 할 두 낱말 후보 — [{ i, j, to, why, valid, invalid }]
@@ -1532,6 +1599,11 @@ export function joinCandidates(words) {
         const next = words[j + 1] && words[j + 1].a >= w.b ? words[j + 1].core : '';
         // '-하다·-되다·-시키다'가 붙는 명사 + 그 꼴 (기도 했다 → 기도했다). 부사·때·수를 나타내는 말은 빼고 두 글자 이상 명사만
         const verb = DO_VERB.exec(b);
+        // '더 이상 할 말·말씀하신 대로 하겠습니다·부탁 하나·주님 한 분'은 띄운 그대로 맞고,
+        // 꾸밈을 받는 명사(나쁜 생각 하지 마세요)도 '-하다'와 붙이지 않는다
+        const head2 = words[j - 2] && words[j - 2].lang === 'ko' ? words[j - 2].core : '';
+        if (verb && (/^하(나|늘|루)/.test(b) || a.endsWith('님') || (a === '이상' && (head2 === '더' || /^(그|이|저|일정|절반)$/.test(head2))) || modifies(head2)
+            || (b === '한' && COUNT_UNIT.test(next)))) continue;
         // '한'은 수를 나타내는 말일 수 있어(말씀 한 구절·공부 한 시간) 뒤에 '것·후·적' 같은 말이 올 때만 본다
         if (verb && a.length >= 2 && !ADVERBS.has(a) && !TIME_DET.has(a) && !NUM_DET.has(a) && !NOT_DO_NOUN.has(a) && (b !== '한' || ADN_DEP.test(next) || next === '지')) {
             const lemma = a + (/^(되|돼|됐|된|될|됩|됨)/.test(b) ? '되다' : /^시/.test(b) ? '시키다' : '하다');
@@ -1779,6 +1851,9 @@ export async function checkLines(lines, dict, { skip = () => false } = {}) {
                 fixes.push({ id: line.id, a: w.ca, b: w.cb, from: w.core, to: alt.to, type: spellKind(w.core, alt.to), why: alt.why, src: 'rule' });
                 continue;
             }
+            if (d && /^adn-dep|-dep$/.test(d.basis || '') && /걸$/.test(w.core) && lang === 'ko' && !/[가-힣]/.test(line.text.slice(w.cb))) continue;   // '정말 예쁜걸!'의 '-ㄴ걸'은 어미
+            if (d && /려는데$/.test(w.core) && d.to === w.core.slice(0, -1) + ' 데') continue;   // '예약하려는데 시간이 …'는 이어 주는 말
+            if (d && w.core === '찌게' && /살(이|도)?\s*$/.test(line.text.slice(0, w.ca))) continue;   // '살이 찌게 된다'
             if (!d) continue;   // 사전에 없지만 확실히 고칠 말이 없다 — 이름 등은 그대로 둔다
             const to = lang === 'en' && w.core.includes('’') ? d.to.replace(/'/g, '’') : d.to;
             fixes.push({ id: line.id, a: w.ca, b: w.cb, from: w.core, to, type: kindOf(w.core, to, d.kind), why: d.why, word: w.core, src: 'dict', basis: d.basis });
@@ -2469,6 +2544,7 @@ export function lookupKorean(dict, words, onEach) {
         const q = w.normalize('NFC');
         if (!/^[가-힣]+$/.test(q) || knownKorean(dict, q)) out[w] = null;
         else if (FRAGMENT.test(q)) out[w] = false;   // 어미로 시작하는 조각 — 앞말과 붙일지는 checkLines가 본다
+        else if (/^[가-힣]{2}분야/.test(q) && isNoun(dict, q.slice(0, 2))) out[w] = false;   // 환경분야·의료분야 (붙여 쓴 명사)
         else out[w] = bibleFix(q) || particleFix(dict, q) || palatalFix(dict, q) || splitFix(dict, q) || spellingFix(dict, q) || doubledFix(dict, q) || segmentFix(dict, q) || false;
         if (onEach) onEach();
     }

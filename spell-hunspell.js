@@ -153,7 +153,7 @@ export function openLang(lang, progress) {
             progress('open', 0, 0, lang);
             const M = await loadModule();
             const dir = '/' + lang;
-            M.FS.mkdir(dir);
+            try { M.FS.mkdir(dir); } catch (e) { /* 앞서 열다 실패했으면 이미 있다 — 그대로 쓴다 */ }
             M.FS.writeFile(`${dir}/${lang}.aff`, await gunzip(affBlob));
             M.FS.writeFile(`${dir}/${lang}.dic`, await gunzip(dicBlob));
             const dict = createDict(M, `${dir}/${lang}.aff`, `${dir}/${lang}.dic`);

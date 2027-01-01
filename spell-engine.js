@@ -113,7 +113,7 @@ function lmCall(msg, onProgress) {
     clearTimeout(lmIdle);
     return new Promise((resolve, reject) => {
         const id = ++lmSeq;
-        lmCalls.set(id, { resolve, reject, onProgress });
+        lmCalls.set(id, { resolve, reject, onProgress, type: msg.type });
         getLmWorker().postMessage({ ...msg, id });
     }).finally(() => {
         if (!lmCalls.size) lmIdle = setTimeout(stopLmWorker, LM_IDLE_MS);
@@ -206,7 +206,7 @@ function aiCall(msg, onProgress) {
     clearTimeout(aiIdle);
     return new Promise((resolve, reject) => {
         const id = ++aiSeq;
-        aiCalls.set(id, { resolve, reject, onProgress });
+        aiCalls.set(id, { resolve, reject, onProgress, type: msg.type });
         getAiWorker().postMessage({ ...msg, id });
     }).finally(() => {
         if (!aiCalls.size) aiIdle = setTimeout(stopAiWorker, AI_IDLE_MS);
@@ -263,6 +263,13 @@ export function addPersonalWord(word) {
     if (list.includes(w)) return;
     list.push(w);
     try { localStorage.setItem(WORDS_ITEM, JSON.stringify(list.slice(-2000))); } catch (e) { /* 저장 공간 문제 — 이번만 무시된다 */ }
+}
+
+/** 검사 창을 닫았다 — 하던 정밀 검사를 멈춘다 (계속 돌며 배터리와 메모리를 쓰지 않게). 모델을 받는 중이면 그대로 둔다 */
+export function stopPrecisionCheck() {
+    const checking = (calls) => { const t = [...calls.values()].map(c => c.type); return t.includes('check') && !t.includes('download'); };
+    if (checking(lmCalls)) stopLmWorker();
+    if (checking(aiCalls)) stopAiWorker();
 }
 
 /** 로그아웃: 사용자 사전(사람 이름 등이 들어 있다)을 지운다 */
