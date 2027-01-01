@@ -584,6 +584,11 @@ export function getNeuralInfo() {
 
 export function getNeuralMinSteps() { return MIN_STEPS; }
 
+/** 모델을 여는 중이거나 다 열었는가 (작업자가 메모리를 차지하고 있는가) */
+export function isNeuralOpen() {
+    return !!workerReady;
+}
+
 export function isNeuralLoaded() {
     return !!backendName && workers.length > 0;
 }

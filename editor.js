@@ -2,8 +2,8 @@ import { state } from './state.js';
 import { saveEntry } from './data.js';
 import { syncNow, syncSoon } from './drive.js';
 import { openModal, hideTransientPopups } from './ui.js';
-import { setupLinkPreservation, autoLink, isSafeUrl } from './utils.js';
-import { recalcTable, recalcAll, applyFormula, clearFormula, buildRangeFormula, targetCellFor, columnLabel, buildGrid, parseNumber, formatResult, shiftFormulaRefs } from './formula.js';
+import { setupLinkPreservation, isSafeUrl } from './utils.js';
+import { setCellText, recalcTable, recalcAll, applyFormula, clearFormula, buildRangeFormula, targetCellFor, columnLabel, buildGrid, parseNumber, formatResult, shiftFormulaRefs } from './formula.js';
 
 let currentSelectedElement = null; 
 let lastClickedCell = null; 
@@ -38,6 +38,9 @@ let bookPinPage = -1;       // 탭한 시점에 보이던 페이지 (캐럿 좌�
 let bookPinActive = false;  // 탭/페이지이동 후 현재 페이지를 고정(브라우저 자동 스크롤 무시). 타이핑 시작 시 해제
 let lastBookTouchTime = 0;  // 마지막 책 모드 터치 시각 (터치로 발생하는 에뮬레이트 mousedown 무시용)
 let bookFollowRange = null; // 책 편집에서 책 읽기로 돌아올 때 보던 글자 자리 — 자판이 내려가 쪽이 다시 나뉘어도 이 글자가 든 쪽을 보여 준다
+let bookTopRange = null;    // 지금 쪽의 첫 글자 자리 — 화면을 돌리면 이미 줄이 다시 나뉜 뒤라 그때는 알 수 없어 미리 적어 둔다
+let bookTopTimer = null;
+let bookTopHold = '';        // 화면을 돌려 연 쪽('쪽:폭') — 이 쪽에 머무는 동안은 적어 둔 자리를 바꾸지 않는다
 let wheelLockTimer = null;    
 
 let selectionStartCell = null;
@@ -100,6 +103,8 @@ function createSnapshot() {
         body: editorBody.innerHTML,
         title: editTitle?.value || '',
         subtitle: editSubtitle?.value || '',
+        fontFamily: state.currentFontFamily,
+        fontSize: state.currentFontSize,
         cursor: cursorInfo,
         timestamp: Date.now()
     };
@@ -118,6 +123,16 @@ function restoreSnapshot(snapshot) {
     
     // 내용 복원
     editorBody.innerHTML = snapshot.body;
+    // 책 모드에서 찍어 둔 본문을 보통 편집에서 되살리면 사진에 책 쪽 크기가 남아, 그 뒤 바꾼 사진 크기가 저장되지 않았다
+    if (state.currentViewMode !== 'book' && state.currentViewMode !== 'book-edit' && editorBody.querySelector('[data-book-orig-width]')) {
+        editorBody.innerHTML = getCleanBodyHtml(editorBody);
+    }
+    if (snapshot.fontFamily && (snapshot.fontFamily !== state.currentFontFamily || snapshot.fontSize !== state.currentFontSize)) {
+        applyFontStyle(snapshot.fontFamily, snapshot.fontSize);
+        const sizeInput = document.getElementById('font-size-input'), fontSelect = document.getElementById('font-selector');
+        if (sizeInput) sizeInput.value = snapshot.fontSize;
+        if (fontSelect) fontSelect.value = snapshot.fontFamily;
+    }
     // 본문을 통째로 바꿨으니 전에 고른 사진·표는 이제 없다 — 그 둘레에 떠 있던 표 도구·사진 상자도 닫는다
     lastClickedCell = null;
     hideSelection();
@@ -219,6 +234,7 @@ function pushToHistory(snapshot) {
         const last = undoStack[undoStack.length - 1];
         if (last.title === snapshot.title &&
             last.subtitle === snapshot.subtitle &&
+            last.fontFamily === snapshot.fontFamily && last.fontSize === snapshot.fontSize &&
             (last.body || '').length === (snapshot.body || '').length &&
             last.body === snapshot.body) {
             return;
@@ -278,6 +294,7 @@ export function saveCurrentSelection() {
 function sameSnapshotContent(a, b) {
     if (!a || !b) return false;
     return a.title === b.title && a.subtitle === b.subtitle
+        && a.fontFamily === b.fontFamily && a.fontSize === b.fontSize
         && (a.body || '').length === (b.body || '').length && a.body === b.body;
 }
 
@@ -529,7 +546,10 @@ function handleBookResize() {
     }
     // 쪽을 다시 나눈다(화면을 돌렸거나, 자판 말고 다른 까닭으로 높이가 바뀌었다) — 보던 글자가 든 쪽을 다시 연다.
     // 예전에는 쪽 번호만 지켜서 다시 나눈 뒤 엉뚱한 글이 보였다.
-    const anchor = bookFollowRange || captureBookFollowRange();
+    // 폭이 바뀐 때는 브라우저가 벌써 줄을 다시 나눴으므로, 미리 적어 둔 자리를 쓴다 (예전에는 돌릴 때마다 엉뚱한 쪽이 열렸다)
+    const top = widthChanged && bookTopRange && document.getElementById('editor-body')?.contains(bookTopRange.startContainer)
+        && bookTopRange.startContainer.id !== 'editor-body' ? bookTopRange : null;
+    const anchor = bookFollowRange || top || captureBookFollowRange();
     updateBookLayout();
     const page = bookPageOfRange(anchor);
     if (page >= 0) currentBookPageIndex = page;
@@ -540,7 +560,20 @@ function handleBookResize() {
     }
     container.scrollTop = 0;
     updateBookLift({ fromZero: true });
-    updateBookNav();
+    if (top) bookTopHold = `${currentBookPageIndex}:${container.clientWidth}`;
+    updateBookNav();   // 돌렸다가 되돌려도 처음 보던 자리로 오게, 적어 둔 자리는 쪽을 넘길 때까지 그대로 둔다 (bookTopHold)
+}
+
+/** 지금 쪽의 첫 글자 자리를 잠시 뒤 적어 둔다 (연달아 불러도 한 번만) */
+function noteBookTopSoon() {
+    clearTimeout(bookTopTimer);
+    bookTopTimer = setTimeout(() => {
+        const container = document.getElementById('editor-container');
+        if (!container || !isBookNavMode() || container.clientWidth !== lastBookColWidth) return;
+        if (bookTopHold === `${currentBookPageIndex}:${container.clientWidth}` && bookTopRange && bookTopRange.startContainer.isConnected) return;
+        bookTopHold = '';
+        bookTopRange = bookPageTopRange();
+    }, 250);
 }
 
 // 커서(접힌 Range)의 위치 사각형을 안전하게 구한다.
@@ -1101,6 +1134,7 @@ function followCaretInBook() {
             updateBookLift({ fromZero: true });
             return;
         }
+        updateBookNav();   // 커서는 그대로여도 글이 늘거나 줄어 쪽수가 바뀌었을 수 있다
     }
     updateBookLift();
 }
@@ -1361,6 +1395,12 @@ export function updateBookNav() {
     const stride = Math.floor(container.clientWidth);
     if (stride <= 0) return;
     const totalPages = getBookPageCount(container, stride);
+    // 되돌리기 등으로 글이 짧아졌으면 마지막 쪽으로 물러난다 (예전에는 '4 / 1'처럼 없는 쪽에 머물렀다)
+    if (currentBookPageIndex > totalPages - 1) {
+        currentBookPageIndex = Math.max(0, totalPages - 1);
+        container.scrollLeft = currentBookPageIndex * stride;
+    }
+    noteBookTopSoon();
     document.getElementById('book-nav-left')?.classList.toggle('hidden', currentBookPageIndex <= 0);
     document.getElementById('book-nav-right')?.classList.toggle('hidden', currentBookPageIndex + 1 >= totalPages);
     const pageIndicator = document.getElementById('page-indicator');
@@ -1827,15 +1867,24 @@ function setupBasicHandling() {
     editorBody.addEventListener('touchstart', () => { lastTouchAt = Date.now(); }, { passive: true, capture: true });
     const fromTouch = (e) => !!(e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) || Date.now() - lastTouchAt < 1000;
 
+    // 이 칸의 오른쪽 선을 끌 때 폭을 바꿀 첫 줄 칸 (열 폭은 첫 줄 칸이 정한다).
+    // 첫 줄에 가로로 합친 칸이 있으면 브라우저가 그 폭을 따르지 않아 엉뚱한 열이 넓어졌다 — 그런 표는 끌지 않는다.
+    const colResizeHead = (td) => {
+        const table = td.closest('table');
+        const head = table && table.rows[0] ? Array.from(table.rows[0].cells) : [];
+        if (head.some(c => c.colSpan > 1)) return null;
+        return head[getCellColumnIndex(td) + (td.colSpan || 1) - 1] || null;
+    };
+
     editorBody.onmousemove = (e) => {
-        if (!editorBody.isContentEditable || isColDragging || isRowDragging || fromTouch(e)) return;
-        const td = e.target.closest('td'); if (!td) return;
+        if (isColDragging || isRowDragging) return;
+        // 마우스 모양은 본문 상자에 준다. 칸에 직접 주면 본문에 섞여 저장되어, 표 위를 지나가기만 해도 '고친 글'이 됐다.
+        const td = editorBody.isContentEditable && !fromTouch(e) ? e.target.closest('td') : null;
+        if (!td) { editorBody.style.cursor = ''; return; }
         const rect = td.getBoundingClientRect(); const padding = 10;
         const nearRight = (e.clientX > rect.right - padding);
         const nearBottom = (e.clientY > rect.bottom - padding);
-        if (nearRight) td.style.cursor = 'col-resize';
-        else if (nearBottom) td.style.cursor = 'row-resize';
-        else td.style.cursor = 'text';
+        editorBody.style.cursor = nearRight && colResizeHead(td) ? 'col-resize' : nearBottom ? 'row-resize' : '';
     };
 
     editorBody.onmousedown = (e) => {
@@ -1843,9 +1892,9 @@ function setupBasicHandling() {
         const td = e.target.closest('td');
         if (td) {
             const touch = fromTouch(e);
-            if (!touch && td.style.cursor === 'col-resize') {
+            if (!touch && editorBody.style.cursor === 'col-resize') {
                 const table = td.closest('table');
-                const headCell = (table && table.rows[0]) ? table.rows[0].cells[td.cellIndex] : null;
+                const headCell = colResizeHead(td);
                 if (!headCell) return;
                 saveBeforeChange('resize');
                 isColDragging = true;
@@ -1857,18 +1906,20 @@ function setupBasicHandling() {
                 // 그래서 선 하나를 끌면 다른 선들까지 따라 움직였다.
                 // → 끌기 시작할 때 모든 열의 지금 폭을 그대로 못박아 둔다.
                 resizeCols = Array.from(table.rows[0].cells);
-                resizeCols.forEach(cell => { cell.style.width = cell.offsetWidth + 'px'; });
+                // (먼저 모두 잰 뒤에 정한다 — 하나씩 정하면 그때마다 나머지 폭이 바뀐다)
+                const colW = resizeCols.map(cell => cell.offsetWidth);
+                resizeCols.forEach((cell, i) => { cell.style.width = colW[i] + 'px'; });
 
                 // 끄는 선은 '이 열과 다음 열의 경계'다. 한쪽이 늘면 다른 쪽이 줄어
                 // 표 전체 폭과 나머지 선들은 그대로 유지된다.
                 resizeHeadCell = headCell;
                 resizeNextCell = resizeCols[resizeCols.indexOf(headCell) + 1] || null;
-                startW = headCell.offsetWidth;
-                startNextW = resizeNextCell ? resizeNextCell.offsetWidth : 0;
+                startW = colW[resizeCols.indexOf(headCell)];
+                startNextW = resizeNextCell ? colW[resizeCols.indexOf(resizeNextCell)] : 0;
                 e.preventDefault();
                 return;
             }
-            else if (!touch && td.style.cursor === 'row-resize') {
+            else if (!touch && editorBody.style.cursor === 'row-resize') {
                 saveBeforeChange('resize');
                 isRowDragging = true;
                 resizeTargetTd = td;
@@ -2316,11 +2367,13 @@ function setupBasicHandling() {
     });
 
     editorBody.addEventListener('input', (e) => {
+        // 굵게·색·크기 같은 서식은 글자를 고친 것이 아니다 (예전에는 합계 칸을 굵게 하면 식이 지워졌다)
+        const isFormat = applyingFormat || /^format/.test(e.inputType || '');
         // 계산 결과가 보이는 칸(식을 친 뒤 Enter, 자동 합계 직후)에 바로 덮어 쓰는 중이면, 엑셀처럼 식을 걷어 내고
         // 친 글을 값으로 둔다. 그대로 두면 바로 아래의 다시 계산이 친 글을 결과로 덮어써 한 글자씩 되돌아갔다
         // (한글 조합 중인 글자도 지워졌다).
         const typingCell = caretCell();
-        if (typingCell && typingCell.hasAttribute('data-formula') && typingCell.dataset.editingFormula !== '1') {
+        if (!isFormat && typingCell && typingCell.hasAttribute('data-formula') && typingCell.dataset.editingFormula !== '1') {
             typingCell.removeAttribute('data-formula');
             if (formulaEditingCell === typingCell) formulaEditingCell = null;
         }
@@ -2340,7 +2393,7 @@ function setupBasicHandling() {
         const f = cell.getAttribute('data-formula');
         if (!f) return;
         cell.dataset.editingFormula = '1';
-        cell.textContent = f;
+        setCellText(cell, f);
     };
     const commitFormulaCell = (cell) => {
         if (!cell) return;
@@ -2556,6 +2609,11 @@ function sanitizeEntryHtmlOnce(html) {
     const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_COMMENT);
     const comments = []; let c; while ((c = walker.nextNode())) comments.push(c);
     comments.forEach(n => n.remove());
+    // 예전 판이 표 칸에 섞어 저장한 마우스 모양을 걷어 낸다
+    doc.body.querySelectorAll('td[style*="cursor"]').forEach(td => {
+        td.style.cursor = '';
+        if (!td.getAttribute('style')) td.removeAttribute('style');
+    });
     doc.body.querySelectorAll('*').forEach(el => {
         Array.from(el.attributes).forEach(attr => {
             const name = attr.name.toLowerCase();
@@ -2659,7 +2717,8 @@ export function openEditor(isEdit, entryData) {
         state.currentFontFamily = 'Pretendard';
         state.currentFontSize = 16;
         applyFontStyle('Pretendard', 16); 
-        setTimeout(() => editTitle.focus(), 100); 
+        // 그사이 벌써 본문을 눌러 쓰기 시작했으면 커서를 빼앗지 않는다
+        setTimeout(() => { if (document.activeElement !== editBody) editTitle.focus(); }, 100);
     }
     
     const sizeInput = document.getElementById('font-size-input');
@@ -2761,6 +2820,8 @@ export function refreshEditorContent() {
             // 읽기 화면의 본문을 받아 온 글로 통째로 바꿨으니 '연 직후 모습'도 새로 잡는다
             // (편집 가능한 화면에서는 본문을 바꾸지 않으므로 기준도 그대로 둔다 — 쓰던 내용을 놓치지 않게)
             snapshotOpenedEntry(latestEntry);
+            // 되돌리기도 새로 시작한다. 안 그러면 되돌리기가 받아 오기 전의 옛글을 불러와 다른 기기의 편집을 덮었다.
+            saveInitialState();
         }
     }
 }
@@ -2904,7 +2965,7 @@ export function formatDoc(cmd, value = null) {
             else { img.style.marginLeft = 'auto'; img.style.marginRight = 'auto'; }
             updateSelectionBox();
         }
-        else { const selection = window.getSelection(); const td = selection.anchorNode?.nodeType === 3 ? selection.anchorNode.parentElement?.closest('td') : selection.anchorNode?.closest('td'); if (td) td.style.textAlign = alignValue; else document.execCommand(cmd, false, value); }
+        else { const selection = window.getSelection(); const td = selection.anchorNode?.nodeType === 3 ? selection.anchorNode.parentElement?.closest('td') : selection.anchorNode?.closest('td'); if (td) td.style.textAlign = alignValue; else execFormat(cmd, value); }
     } else {
         let targetCells = Array.from(document.querySelectorAll('td.selected-cell'));
         // 셀을 따로 고르지 않고 '표'만 선택한 상태에서 단축키를 누른 경우 → 표 전체에 적용
@@ -2922,11 +2983,28 @@ export function formatDoc(cmd, value = null) {
             targetCells.forEach(cell => {
                 const range = document.createRange(); range.selectNodeContents(cell);
                 sel.removeAllRanges(); sel.addRange(range);
-                document.execCommand(cmd, false, value);
+                execFormat(cmd, value);
             });
-        } else { document.execCommand(cmd, false, value); }
+        } else { execFormat(cmd, value); }
     }
     triggerAutoSave(); 
+}
+
+// 서식을 입히는 동안 생기는 input 이벤트를 '친 글'로 보지 않게 하는 표시
+let applyingFormat = false;
+function execFormat(cmd, value) {
+    applyingFormat = true;
+    try { return document.execCommand(cmd, false, value); } finally { applyingFormat = false; }
+}
+
+/** 고른 표 칸이 있으면 그 칸들의 글자 모양만 바꾼다 (없으면 false) */
+function styleSelectedCells(prop, value) {
+    const cells = document.querySelectorAll('#editor-body td.selected-cell, #editor-body th.selected-cell');
+    cells.forEach(cell => {
+        cell.style[prop] = value;
+        cell.querySelectorAll('[style]').forEach(el => { el.style[prop] = ''; });   // 안쪽 글자에 따로 준 모양이 이기지 않게
+    });
+    return cells.length > 0;
 }
 
 export function changeGlobalFontSize(newSize) {
@@ -2942,8 +3020,10 @@ export function changeGlobalFontSize(newSize) {
     const sizeInput = document.getElementById('font-size-input');
     if (sizeInput) sizeInput.value = size;
 
-    if (selection.rangeCount > 0 && selection.toString().length > 0) {
-        document.execCommand('fontSize', false, '7');
+    if (styleSelectedCells('fontSize', size + 'px')) {
+        // 표의 칸을 골랐으면 그 칸들만 바꾼다 (예전에는 글 전체 크기가 바뀌었다)
+    } else if (selection.rangeCount > 0 && selection.toString().length > 0) {
+        execFormat('fontSize', '7');
         const fontTags = document.querySelectorAll('font[size="7"]');
         const newSpans = [];
         fontTags.forEach(t => {
@@ -2964,9 +3044,8 @@ export function changeGlobalFontSize(newSize) {
             selection.addRange(newRange);
         }
     } else {
-        state.currentFontSize = size;
-        const body = document.getElementById('editor-body');
-        if(body) body.style.fontSize = size + 'px';
+        // 손글씨 글꼴은 4px 크게 보여 준다(applyFontStyle). 그만큼 빼고 저장해야 다시 열었을 때 더 커지지 않는다.
+        applyFontStyle(state.currentFontFamily, Math.max(1, state.currentFontFamily === 'Nanum Pen Script' ? size - 4 : size));
     }
     triggerAutoSave();
 }
@@ -2976,8 +3055,10 @@ export function changeGlobalFontFamily(newFont) {
     // 일부 글자만 바꿀 때는 글 전체 기본 글꼴(state)을 건드리지 않는다 (applyFontStyle이 전체 변경 시 갱신)
     saveBeforeChange('fontFamily');
 
-    if (selection.rangeCount > 0 && selection.toString().length > 0) {
-        document.execCommand('fontName', false, 'temp_font');
+    if (styleSelectedCells('fontFamily', newFont)) {
+        // 표의 칸을 골랐으면 그 칸들만 바꾼다
+    } else if (selection.rangeCount > 0 && selection.toString().length > 0) {
+        execFormat('fontName', 'temp_font');
         const fontTags = document.querySelectorAll('font[face="temp_font"]');
         fontTags.forEach(t => {
             const span = document.createElement('span');
@@ -3573,7 +3654,8 @@ function positionTableTools(table) {
     const r = wrapper.getBoundingClientRect();   // 뷰포트 좌표 (도구 바도 position:fixed)
     const th = tools.offsetHeight || 130;
     const tw = tools.offsetWidth || 300;
-    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+    const area = getVisibleArea();   // 자판에 가리지 않은 영역 (FAITHS 화면 안에서 열렸을 때까지 따진다)
+    const vh = area.top + area.height;
 
     // 표가 본문 영역 밖으로 스크롤되면 도구 바도 감춘다 (엉뚱한 자리에 떠 있지 않도록)
     if (!isSelectionInView(r)) { tools.style.visibility = 'hidden'; return; }
@@ -3581,7 +3663,7 @@ function positionTableTools(table) {
 
     // 표 바로 아래 가운데. 아래 공간이 부족하면 표 위로 올린다.
     let top = r.bottom + 8;
-    if (r.bottom + 8 + th > vh) top = Math.max(8, r.top - th - 8);
+    if (r.bottom + 8 + th > vh) top = Math.max(area.top + 8, Math.min(r.top - th - 8, vh - th - 8));
     // 가로: 표 중앙에 맞춘다.
     // 다만 도구 바가 표보다 넓으면(좁은 표) 표 중앙에 맞출 수 없어 화면 밖으로 밀리므로,
     // 그때는 본문 영역 중앙에 둔다 — 한쪽에 치우쳐 붙는 것보다 자연스럽다.
@@ -3837,6 +3919,9 @@ export function insertTableFunction(fn) {
     }
     const target = spot && spot.cell;
     if (!target) return;
+    // 결과를 넣을 칸에 글이 적혀 있으면 덮기 전에 묻는다
+    const existing = target.hasAttribute('data-formula') ? '' : target.textContent.trim();
+    if (existing && !confirm(`계산 결과를 넣을 칸에 '${existing.slice(0, 20)}'이(가) 적혀 있습니다.\n지우고 계산 결과를 넣을까요?`)) return;
 
     // 커서가 이미 결과 칸 안에 있었는가 (빈 칸에서 합계를 누른 경우)
     const sel0 = window.getSelection();
@@ -3939,6 +4024,10 @@ export function mergeCells() {
     }
     
     saveBeforeChange('mergeCell');
+
+    // 식을 펼쳐 고치던 칸은 결과로 되돌린 뒤 합친다
+    cellsInfo.forEach(({ cell }) => { delete cell.dataset.editingFormula; });
+    recalcTable(table);
     
     // 내용 수집 (행 순서대로)
     let mergedContent = '';
@@ -3959,6 +4048,10 @@ export function mergeCells() {
     const colsToMerge = maxCol - minCol + 1;
     const rowsToMerge = maxRow - minRow + 1;
 
+    // 글이 든 칸과 합치면 계산식은 걷어 내고 결과만 남긴다.
+    // 식을 남겨 두면 다음 계산 때 결과가 합친 글을 통째로 덮어써 글이 사라졌다.
+    if (cellsInfo.some(({ cell }) => cell !== firstCell && cell.textContent.trim())) clearFormula(firstCell);
+
     // 첫 번째 셀을 제외한 선택된 셀들만 정확히 삭제 (인덱스 추측 대신 실제 셀 제거)
     cellsInfo.forEach(info => {
         if (info.cell !== firstCell) info.cell.remove();
@@ -3977,12 +4070,15 @@ export function mergeCells() {
 
     // 병합 후 셀이 하나도 남지 않은 행은 제거 (이후 행/열 편집 인덱스 어긋남 방지)
     let removedRows = 0;
-    Array.from(table.rows).forEach(row => { if (row.cells.length === 0) { row.remove(); removedRows++; } });
+    const emptyRows = Array.from(table.rows).filter(row => row.cells.length === 0).map(row => row.rowIndex);
+    // 아래에서부터 지우며, 다른 칸의 계산식이 가리키는 줄 번호도 함께 맞춘다
+    emptyRows.reverse().forEach(i => { table.rows[i].remove(); shiftFormulaRefs(table, { atRow: i, delta: -1 }); removedRows++; });
     // 지워진 행만큼 세로 병합 칸 수도 줄인다 (그대로 두면 아래 행까지 덮어 표가 밀린다)
     if (removedRows > 0) firstCell.rowSpan = Math.max(1, rowsToMerge - removedRows);
 
     // 선택 해제
     clearCellSelection();
+    recalcTable(table);
     focusCell(firstCell);
     triggerAutoSave();
 }
@@ -4021,7 +4117,10 @@ function currentEditorRange(editor) {
         if (editor.contains(r.startContainer) && editor.contains(r.endContainer)) return r.cloneRange();
     }
     if (lastEditorRange && editor.contains(lastEditorRange.startContainer) && editor.contains(lastEditorRange.endContainer)) {
-        return lastEditorRange.cloneRange();
+        // 마지막 자리로만 쓴다. 그때 골라 둔 글까지 되살리면, 제목을 누른 뒤 사진을 넣을 때 본문이 통째로 바뀌었다.
+        const r = lastEditorRange.cloneRange();
+        r.collapse(false);
+        return r;
     }
     return null;
 }
@@ -4059,20 +4158,25 @@ export function insertImage(src) {
     triggerAutoSave();
     if (state.currentViewMode === 'book' || state.currentViewMode === 'book-edit') { updateBookLayout(); updateBookNav(); }
 }
+/** 본문에 커서를 놓는다. 자리를 모르면 글 끝 (focus()만 부르면 글 맨 앞으로 가므로 자리를 먼저 정해 둔다) */
+function placeCaretForInsert(editor, range) {
+    if (!range || !editor.contains(range.startContainer)) {
+        range = document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+    }
+    editor.focus({ preventScroll: true });
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+}
+
 export function insertPlainText(text) {
     if (!text) return;
     const editor = document.getElementById('editor-body');
     if (!editor) return;
     saveBeforeChange('insert');
-    editor.focus();
-    const sel = window.getSelection();
-    if (!sel.rangeCount || !editor.contains(sel.anchorNode)) {
-        const range = document.createRange();
-        range.selectNodeContents(editor);
-        range.collapse(false);
-        sel.removeAllRanges();
-        sel.addRange(range);
-    }
+    placeCaretForInsert(editor, currentEditorRange(editor));
     const escape = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const html = escape(text).replace(/\r\n|\r|\n/g, '<br>');
     document.execCommand('insertHTML', false, html);
@@ -4091,24 +4195,10 @@ export function insertTable(rows, cols) {
     }
     tableHtml += '</tbody></table></div><p><br></p>';
     const editor = document.getElementById('editor-body');
-    editor.focus();
-
-    // 저장된 커서 위치가 유효하면 복원하여 해당 위치에 표 삽입
-    if (savedRange) {
-        const selection = window.getSelection();
-        if (editor.contains(savedRange.startContainer)) {
-            selection.removeAllRanges();
-            selection.addRange(savedRange);
-        } else {
-            // 저장된 위치가 더 이상 유효하지 않으면 본문 끝으로
-            const range = document.createRange();
-            range.selectNodeContents(editor);
-            range.collapse(false);
-            selection.removeAllRanges();
-            selection.addRange(range);
-        }
-        savedRange = null;
-    }
+    // 표 창을 열 때 기억한 자리 → 본문의 마지막 커서 자리 → 글 끝
+    const saved = savedRange && editor.contains(savedRange.startContainer) ? savedRange : currentEditorRange(editor);
+    savedRange = null;
+    placeCaretForInsert(editor, saved);
 
     document.execCommand('insertHTML', false, tableHtml);
 

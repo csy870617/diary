@@ -38,6 +38,8 @@ export const state = {
     wheelDebounceTimer: null,
     autoSaveTimer: null,
     isSelectMode: false,
+    keepSelectOnPop: false, // 선택 모드에서 연 창을 단추로 닫을 때, 뒤따르는 popstate가 선택까지 풀지 않게
+    loginDismissed: false, // 로그인 창을 이번에 한 번 닫았는가 (닫은 뒤에는 다시 띄우지 않는다)
     ignorePopUntil: 0,     // 앱이 스스로 걷어 낸 뒤로가기 기록(선택 모드)의 popstate를 무시할 때까지의 시각
     selectedEntries: []
 };

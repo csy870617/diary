@@ -10,39 +10,6 @@ function splitTrailingPunctuation(rawUrl) {
     return { url, trail };
 }
 
-export function autoLink(text) {
-    const div = document.createElement('div');
-    div.innerHTML = text;
-    
-    const walker = document.createTreeWalker(div, NodeFilter.SHOW_TEXT, null, false);
-    let node;
-    const nodesToReplace = [];
-    
-    while(node = walker.nextNode()) {
-        if(node.parentElement.tagName === 'A') continue; 
-        if(node.nodeValue.match(/(https?:\/\/[^\s]+)/)) {
-            nodesToReplace.push(node);
-        }
-    }
-    
-    nodesToReplace.forEach(node => {
-        const span = document.createElement('span');
-        span.innerHTML = node.nodeValue.replace(/(https?:\/\/[^\s]+)/g, (match) => {
-            const { url, trail } = splitTrailingPunctuation(match);
-            const safeUrl = url.replace(/"/g, '&quot;'); // 따옴표 이스케이프로 속성 주입 방지
-            return `<a href="${safeUrl}" target="_blank" style="color:#2563EB; text-decoration:underline; pointer-events: auto !important; cursor: pointer;">${safeUrl}</a>${trail}`;
-        });
-        node.parentElement.replaceChild(span, node);
-        const parent = span.parentElement;
-        while(span.firstChild) {
-            parent.insertBefore(span.firstChild, span);
-        }
-        parent.removeChild(span);
-    });
-    
-    return div.innerHTML;
-}
-
 // 전역 셀 클립보드
 let globalCellClipboard = { cellData: null, rows: 0, cols: 0 };
 
@@ -956,6 +923,11 @@ export function setupLinkPreservation(editorElement, callbacks = {}) {
 
     // ========== 붙여넣기 이벤트 ==========
     editorElement.addEventListener('paste', (e) => {
+        // 읽기 모드에서는 붙여넣지 않는다. 표 칸은 직접 바꿔 넣으므로 읽기 모드에서도 내용이 바뀌어 저장됐다.
+        if (editorElement.contentEditable === 'false' || editorElement.getAttribute('contenteditable') === 'false') {
+            e.preventDefault();
+            return;
+        }
         const selectedCells = document.querySelectorAll('td.selected-cell');
         const currentCell = getCurrentCell();
 

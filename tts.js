@@ -6,7 +6,7 @@
 
 import {
     NEURAL_PREFIX, NEURAL_VOICES, NEURAL_MAX_CHUNK, NEURAL_SENTENCE_MAX, NEURAL_CHARS_PER_SEC,
-    isNeuralVoice, isNeuralSupported, isNeuralReady, isNeuralLoaded, downloadNeuralVoice, cancelNeuralDownload,
+    isNeuralVoice, isNeuralSupported, isNeuralReady, isNeuralLoaded, isNeuralOpen, downloadNeuralVoice, cancelNeuralDownload,
     deleteNeuralVoice, synthesizeNeural, cancelNeuralBefore, unlockNeuralAudio, playNeuralAudio,
     stopNeuralAudio, pauseNeuralAudio, resumeNeuralAudio, reportNeuralStall, beginNeuralSession, getNeuralInfo,
     scheduleNeuralAudio, unscheduleNeuralAfter, neuralClock, neuralModelSpeed, restretchNeural,
@@ -212,6 +212,7 @@ function followRange(range) {
     if (!rect || (!rect.width && !rect.height)) return;
     const container = document.getElementById('editor-container');
     if (!container) return;
+    autoScrollUntil = Date.now() + 800;   // 이 스크롤은 앱이 하는 것이다 (아래 누르기 판정에서 뺀다)
     if (isBookMode()) {
         // 책 보기: 그 문장이 있는 쪽으로 넘긴다
         const stride = Math.floor(container.clientWidth);
@@ -264,6 +265,16 @@ function ttsPanelOpen() {
      (예전에는 두 번 눌러 읽기와 편집을 오갔는데, 읽거나 듣다가 잘못 눌러 편집으로 넘어가고,
       편집 중에는 낱말을 고르려고 두 번 누르면 읽기로 나가 버렸다. 이제 편집 중 두 번 누르기는 원래대로 낱말 고르기다) */
 const TAP_MOVE_PX = 10;      // 누른 채 이보다 많이 움직이면 누르기가 아니라 밀기
+// 글이 미끄러지는 중에 손을 댄 것은 멈추려는 것이지 누르기가 아니다 — 마지막으로 스크롤된 때를 적어 둔다
+let lastScrollMs = 0, autoScrollUntil = 0;
+document.addEventListener('scroll', () => { if (Date.now() > autoScrollUntil) lastScrollMs = Date.now(); }, { capture: true, passive: true });
+/** 바깥을 누르면 닫히는 창(음성 설정·책 쪽 고르기)이 떠 있는가 — 그때의 누르기는 창을 닫는 것이지 읽을 곳을 고른 것이 아니다 */
+function dismissiblePopupOpen() {
+    return ['tts-settings', 'book-slider-container'].some(id => {
+        const el = document.getElementById(id);
+        return el && !el.classList.contains('hidden') && el.getClientRects().length > 0;
+    });
+}
 let tapStart = null;         // 지금 누르고 있는 손가락 { x, y, t, target }
 let lastTouchMs = 0;
 let seekGuardUntil = 0;
@@ -289,7 +300,28 @@ function canSeekFrom(target) {
     return ttsPanelOpen() && !isEditMode() && isGestureTarget(target);
 }
 
+/** 글이 끝난 아래쪽 빈 곳인가 — 여기를 눌렀을 때 마지막 문장만 읽고 끝나지 않게 */
+function isBelowText(x, y) {
+    const body = document.getElementById('editor-body');
+    if (!body || y < body.getBoundingClientRect().top) return false;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+    let node = body;
+    while (node.lastChild) node = node.lastChild;
+    walker.currentNode = node;
+    if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue.trim()) {
+        do { node = walker.previousNode(); } while (node && !node.nodeValue.trim());
+    }
+    if (!node) return true;
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    const rects = r.getClientRects();
+    const last = rects[rects.length - 1];
+    // 책 보기에서는 마지막 글이 지금 쪽에 있을 때만 (다른 쪽이면 이 쪽은 글로 차 있다)
+    return !!last && last.right > 0 && last.left < window.innerWidth && y > last.bottom + last.height;
+}
+
 function seekToPoint(x, y) {
+    if (isBelowText(x, y)) return;
     const pt = caretFromPoint(x, y);
     if (!pt) return;
     const pos = offsetAtPosition(getTextIndex(), pt.node, pt.offset);
@@ -301,7 +333,7 @@ function seekToPoint(x, y) {
 let mouseDownPt = null;   // 마우스를 누른 자리 — 끌어서 글을 고른 것과 그냥 클릭한 것을 가른다
 
 function onEditorMouseDownForTTS(e) {
-    if (e.button === 0) mouseDownPt = { x: e.clientX, y: e.clientY };
+    if (e.button === 0) mouseDownPt = { x: e.clientX, y: e.clientY, closing: dismissiblePopupOpen() };
 }
 
 /** 마우스: 한 번 클릭한 곳부터 읽는다 (글자를 끌어 고른 경우는 빼고) */
@@ -314,6 +346,7 @@ function onEditorClickForTTS(e) {
     const d = mouseDownPt;
     mouseDownPt = null;
     if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+    if (d && d.closing) return;
     if (!canSeekFrom(e.target)) return;
     seekToPoint(e.clientX, e.clientY);
 }
@@ -321,7 +354,7 @@ function onEditorClickForTTS(e) {
 /* 손가락: 누른 채 거의 움직이지 않고 곧 뗀 것만 '누르기'로 본다 (밀기·길게 누르기는 뺀다) */
 function onEditorTouchStartForTTS(e) {
     lastTouchMs = Date.now();
-    if (e.touches.length !== 1) { tapStart = null; return; }
+    if (e.touches.length !== 1 || dismissiblePopupOpen() || Date.now() - lastScrollMs < 120) { tapStart = null; return; }
     const t = e.touches[0];
     tapStart = { x: t.clientX, y: t.clientY, t: Date.now(), target: e.target };
 }
@@ -346,7 +379,16 @@ function onSelectionChangeForTTS() {
     if (sel && !sel.isCollapsed && body && body.contains(sel.anchorNode)) sel.collapseToStart();
 }
 
-function playFromOffset(pos) {
+async function playFromOffset(pos) {
+    // 음성 목록·자연스러운 음성 확인이 덜 끝났으면 재생 버튼처럼 기다린다 (첫 문장만 다른 목소리로 읽히지 않게)
+    if (!voicesSettled()) {
+        let saved = '';
+        try { saved = localStorage.getItem('faith_tts_voice') || ''; } catch (e) {}
+        if (isNeuralVoice(saved)) unlockNeuralAudio();   // 아이폰: 누른 순간에 소리 장치를 깨운다
+        const g = ++ttsGen;
+        await waitForVoices();
+        if (g !== ttsGen || !ttsPanelOpen() || isEditMode()) return;
+    }
     const neural = usingNeural();
     if (!neural && !('speechSynthesis' in window)) return;
     if (neural) unlockNeuralAudio();   // 누른 순간에 소리 장치를 깨워 둔다 (아이폰)
@@ -735,6 +777,7 @@ export function stopVoicePreview() {
     stopNeuralAudio();
     if ('speechSynthesis' in window) speechSynthesis.cancel();
     setPreviewButton('play');
+    scheduleNeuralIdleShutdown();
 }
 
 export async function previewVoice() {
@@ -750,7 +793,7 @@ export async function previewVoice() {
     const voice = neural ? null : selectedSystemVoice();
     const english = voice && /^en/i.test(voice.lang || '');
     const text = english ? PREVIEW_EN : PREVIEW_KO;
-    const done = () => { if (my === previewGen) { previewing = false; setPreviewButton('play'); } };
+    const done = () => { if (my === previewGen) { previewing = false; setPreviewButton('play'); scheduleNeuralIdleShutdown(); } };
     if (!neural) {
         cancelSystemSpeech();
         const utt = new SpeechSynthesisUtterance(text);
@@ -1934,7 +1977,8 @@ let neuralIdleTimer = null;
 function scheduleNeuralIdleShutdown() {
     const busy = isTTSSpeaking || previewing || neuralDownloading;
     if (busy) { if (neuralIdleTimer) { clearTimeout(neuralIdleTimer); neuralIdleTimer = null; } return; }
-    if (neuralIdleTimer || !isNeuralLoaded()) return;
+    // 여는 도중에 창을 닫아도 작업자는 마저 열려 남는다 — 그때도 시간을 재기 시작한다
+    if (neuralIdleTimer || !isNeuralOpen()) return;
     neuralIdleTimer = setTimeout(() => {
         neuralIdleTimer = null;
         if (isTTSSpeaking || previewing || neuralDownloading) return;
