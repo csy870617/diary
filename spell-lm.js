@@ -13,7 +13,7 @@
 // 캐시에 남은 옛 판이 섞인다 (새로 넣은 함수가 없어 정밀 검사가 아예 열리지 않을 수 있다).
 // 이 파일에 붙은 판(?v=)을 그대로 붙여 부른다.
 const {
-    wordsOf, koreanCandidates, knownKorean, isNoun, partsOf, compose, hasJong, objectBeforeIn, spellKind,
+    wordsOf, koreanCandidates, knownKorean, isNoun, partsOf, compose, hasJong, objectBeforeIn, pairedRight, spellKind,
     CHO, JUNG, JONG, VOWEL_SETS, ARCHAIC, CONFUSABLES, ONE_NOUNS
 } = await import(new URL('./spell-text.js' + new URL(import.meta.url).search, import.meta.url).href);
 
@@ -385,9 +385,11 @@ export function lmFixes(lines, dict, kiwi, {
                     && !/^(대해|대한|대하여|대해서|관해|관한|관하여|관해서|의해|의한|위해|위한|따라|따른|비해|비하면|맞서|못지)/.test(words[i + 1].core);
             }
             const options = confusionOptions(w.core, nextPredicate, objectBeforeIn(cores, i, k => sid[k] === sid[i]));
+            const before = [1, 2, 3].map(n => (words[i - n] && sid[i - n] === sid[i] ? words[i - n].core : ''));
             let best = null;
             const unsure = [];
             for (const o of options) {
+                if (o.kind === 'pair' && pairedRight(w.core, o.to, before)) continue;   // 앞말과 이미 맞는 짝이다 (밤을 새워)
                 if (!/^[가-힣]+$/.test(o.to) || !dict.spell(o.to)) continue;
                 const gain = scoreOf(i, o.to) - res.score;
                 const need = o.kind === 'vowel' ? vowelGain : o.kind === 'particle' ? particleGain : pairGain;
