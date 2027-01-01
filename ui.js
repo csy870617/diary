@@ -12,6 +12,17 @@ function stripHtml(html) {
     return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
 }
 
+// 버튼이 아닌 요소도 키보드(Tab → Enter·스페이스)와 화면 낭독기로 누를 수 있게 한다
+function makeKeyTappable(el) {
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.addEventListener('keydown', (e) => {
+        if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;
+        e.preventDefault();
+        el.click();
+    });
+}
+
 // 사용자 입력 텍스트를 innerHTML 템플릿에 넣기 전 이스케이프 (저장형 HTML 주입 방지)
 function escapeHtml(str) {
     return String(str ?? '')
@@ -112,6 +123,7 @@ export function renderEntries(keyword) {
     filtered.forEach(entry => {
         const div = document.createElement('article');
         div.className = 'entry-card';
+        makeKeyTappable(div);
         if (state.isSelectMode && state.selectedEntries.includes(entry.id)) {
             div.classList.add('selected');
         }
@@ -269,6 +281,7 @@ export function closeAllModals(goBack = true) {
     toggleViewMode('default'); 
     
     if(goBack && history.state && history.state.modal === 'open') {
+        if (state.isSelectMode) state.keepSelectOnPop = true;   // '이동'을 취소했다고 골라 둔 글까지 풀리지 않게
         history.back();
     }
     renderEntries();
@@ -1165,7 +1178,7 @@ function buildMoveRow({ label, icon, depth, selectable, isCurrent, note, onPick 
     row.innerHTML = `<i class="ph ${icon}"></i><span class="move-row-label">${escapeHtml(label)}</span>`
         + (isCurrent ? '<em class="move-row-note">지금 여기</em>'
                      : (note ? `<em class="move-row-note">${escapeHtml(note)}</em>` : ''));
-    if (selectable && !isCurrent) row.onclick = onPick;
+    if (selectable && !isCurrent) { row.onclick = onPick; makeKeyTappable(row); }
     return row;
 }
 
@@ -1618,6 +1631,29 @@ function collectPdfBlocks(root) {
         .filter(el => !el.querySelector(PDF_BLOCK_SEL));
 }
 
+/** 글 덩어리를 화면에 보이는 줄로 나눈다 (각 줄의 위·아래, 줄 사이는 가운데에서 가른다). 한 줄뿐이면 null */
+function pdfLineBoxes(el, box) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = Array.from(range.getClientRects()).filter(r => r.height > 0).sort((a, b) => a.top - b.top);
+    const lines = [];
+    for (const r of rects) {
+        const last = lines[lines.length - 1];
+        // 한 줄 안의 여러 조각(굵은 글씨 등)은 세로로 절반 넘게 겹친다
+        if (last && r.top < last.bottom - Math.min(r.height, last.bottom - last.top) / 2) last.bottom = Math.max(last.bottom, r.bottom);
+        else lines.push({ top: r.top, bottom: r.bottom });
+    }
+    if (lines.length < 2) return null;
+    for (let i = 1; i < lines.length; i++) {
+        const mid = (lines[i - 1].bottom + lines[i].top) / 2;
+        lines[i - 1].bottom = mid;
+        lines[i].top = mid;
+    }
+    lines[0].top = box.top;
+    lines[lines.length - 1].bottom = box.bottom;
+    return lines;
+}
+
 /**
  * 각 페이지가 본문의 어느 높이에서 시작하는지 계산한다.
  * 블록의 시작점에서만 끊으므로 글자가 가로로 잘리는 일이 없다.
@@ -1629,9 +1665,18 @@ function computePdfPageStarts(content, pageH) {
     const starts = [0];
     let start = 0;
 
+    const units = [];
     for (const el of collectPdfBlocks(content)) {
         const r = el.getBoundingClientRect();
         if (r.height <= 0) continue;
+        // 긴 문단(한 덩어리로 붙여 넣은 글 등)은 통째로 넘기면 앞 장이 텅 비고, 한 장보다 길면 글자 가운데가 잘렸다.
+        // 그래서 줄 단위로 끊는다. 표의 칸은 옆 칸과 함께 있어야 하므로 한 장보다 길 때만 줄로 끊는다.
+        const isCell = /^(TD|TH)$/.test(el.tagName);
+        const lines = r.height > (isCell ? pageH : pageH * 0.25) ? pdfLineBoxes(el, r) : null;
+        if (lines) units.push(...lines); else units.push(r);
+    }
+
+    for (const r of units) {
         const top = r.top - originTop;
         const bottom = r.bottom - originTop;
         if (bottom <= start + pageH) continue;          // 현재 페이지 안에 들어간다

@@ -1,5 +1,6 @@
 import { handleAuthClick, handleSignoutClick } from './drive.js';
-import { openModal, closeAllModals } from './ui.js';
+import { closeAllModals } from './ui.js';
+import { state } from './state.js';
 
 let authListenersInitialized = false;
 
@@ -56,5 +57,12 @@ export function setupAuthListeners() {
     
     // 모달 닫기
     const closeLoginBtn = document.getElementById('close-login-btn');
-    if(closeLoginBtn) closeLoginBtn.addEventListener('click', () => closeAllModals(true));
+    if(closeLoginBtn) closeLoginBtn.addEventListener('click', () => {
+        // 로그인 창만 닫는다. 글을 쓰는 중에 이 창이 떴을 때 모든 창을 닫으면 저장하지 않은 글까지 함께 사라졌다.
+        state.loginDismissed = true;
+        const otherOpen = ['write-modal', 'trash-modal', 'move-modal', 'crop-modal']
+            .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
+        if (otherOpen) document.getElementById('login-modal')?.classList.add('hidden');
+        else closeAllModals(true);
+    });
 }

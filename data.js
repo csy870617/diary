@@ -1,6 +1,6 @@
 import { state, saveCategoriesToLocal } from './state.js';
 import { saveEntries, loadEntries, setEntriesMergedHandler, mergeByModifiedAt } from './storage.js';
-import { renderEntries, renderTrash, renderFolders, renderTabs } from './ui.js';
+import { renderEntries, renderTrash, renderFolders, renderTabs, restoreCategory } from './ui.js';
 import { syncSoon } from './drive.js';
 import { getCleanBodyHtml, isUnchangedSinceOpen } from './editor.js';
 
@@ -147,6 +147,9 @@ export async function restoreEntry(id) {
     if(entry) {
         entry.isDeleted = false;
         entry.modifiedAt = new Date().toISOString();
+        // 주제도 휴지통에 있으면 함께 되살린다. 글만 되살리면 어느 목록에도 보이지 않아 사라진 것 같았다.
+        const cat = state.allCategories.find(c => c.id === entry.category);
+        if (cat && cat.isDeleted) restoreCategory(cat.id);
         safeLocalSave();
         renderTrash();
         renderEntries();

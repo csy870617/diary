@@ -14,7 +14,7 @@
  */
 import { diffSpans } from './spell-text.js';
 import { checkDocument, addPersonalWord, lmSupported, lmStatus, lmDownload, lmCancel, lmDelete, checkDocumentLM,
-    aiStatus, aiDownload, aiCancel, aiDelete, checkDocumentAI } from './spell-engine.js';
+    aiStatus, aiDownload, aiCancel, aiDelete, checkDocumentAI, stopPrecisionCheck } from './spell-engine.js';
 import { markEditPoint, afterProgrammaticEdit, jumpToPage } from './editor.js';
 import { showToast } from './tts.js';
 import { state, isReadOnlyView } from './state.js';
@@ -110,6 +110,28 @@ function relocate(text, line) {
         if (best < 0 || Math.abs(k - line.start) < Math.abs(best - line.start)) best = k;
     }
     return best;
+}
+
+/**
+ * 정밀 검사를 기다리는 동안 그 줄의 다른 곳을 고쳤으면 줄 전체로는 찾지 못한다 —
+ * 고칠 말과 그 앞뒤 글자로 지금 자리를 찾는다 (한 군데로 정해질 때만, 못 찾으면 -1).
+ * 줄의 시작이 아니라 고칠 말(f.from)의 시작 자리를 돌려준다.
+ */
+function relocatePiece(text, line, f) {
+    const at = line.start + f.a, t = line.text;
+    for (const n of [12, 6, 3]) {
+        const left = t.slice(Math.max(0, f.a - n), f.a), right = t.slice(f.b, f.b + n);
+        for (const [l, r] of [[left, right], [left, ''], ['', right]]) {
+            if (l.length + r.length < 3) continue;
+            const piece = l + f.from + r;
+            const from = Math.max(0, at - 200), to = at + 200 + piece.length;
+            const k = text.indexOf(piece, from);
+            if (k < 0 || k > to) continue;
+            const again = text.indexOf(piece, k + 1);
+            if (again < 0 || again > to) return k + l.length;
+        }
+    }
+    return -1;
 }
 
 // ─── 검사 ───
@@ -268,9 +290,11 @@ function mergePrecision(run, extra) {
         }
         if (!starts.has(f.id)) starts.set(f.id, relocate(index.text, p));
         const base = starts.get(f.id);
-        if (base < 0) continue;
-        const range = rangeAt(index, base + f.a, base + f.b);
+        const at = base < 0 ? relocatePiece(index.text, p, f) : base + f.a;
+        if (at < 0) continue;
+        const range = rangeAt(index, at, at + f.from.length);
         if (!range || range.toString() !== f.from) continue;
+        if (items.some(o => o.where === 'body' && o.range && !o.stale && o.range.startContainer === range.startContainer && o.range.startOffset === range.startOffset)) continue;
         items.push({ ...f, where: 'body', range, ctx });
         count++;
     }
@@ -481,7 +505,7 @@ function removeItem(it) {
 
 function addToDictionary(it) {
     addPersonalWord(it.word);
-    const same = items.filter(o => (o.src === 'dict' || o.src === 'lm') && o.word === it.word);
+    const same = items.filter(o => (o.src === 'dict' || o.src === 'lm' || o.src === 'ai') && o.word === it.word);
     same.forEach(o => { items = items.filter(x => x !== o); o.row?.remove(); });
     paint();
     showToast(`'${it.word}'을(를) 사전에 넣었습니다.`);
@@ -748,6 +772,7 @@ function clearResults() {
 
 function closePanel() {
     runSeq++;   // 검사 중이었다면 늦게 온 결과는 버린다
+    stopPrecisionCheck();
     running = false;
     setBusy(false);
     clearResults();

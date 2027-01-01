@@ -99,7 +99,9 @@ export function findCellPosition(grid, cell) {
  * 숫자로 시작하지 않으면(예: "제1주", "합계") 계산에서 뺀다.
  */
 export function parseNumber(text) {
-    const s = String(text == null ? '' : text).trim().replace(/[,\s]/g, '');
+    const raw = String(text == null ? '' : text).trim();
+    if (/\d\s+\d/.test(raw)) return null;      // "10 20"(합친 칸 등)을 1020으로 읽지 않는다
+    const s = raw.replace(/[,\s]/g, '');
     if (!s) return null;
     const m = /^-?\d+(\.\d+)?/.exec(s);
     if (!m) return null;
@@ -182,6 +184,14 @@ export function formatResult(value) {
     return String(rounded);
 }
 
+/** 칸의 글자를 바꾼다. 굵게·색처럼 칸 안의 글자에 준 서식은 남긴다 */
+export function setCellText(cell, text) {
+    if (cell.textContent === text) return;
+    let el = cell;
+    while (el.childNodes.length === 1 && el.firstElementChild && el.firstElementChild.tagName !== 'BR') el = el.firstElementChild;
+    el.textContent = text;
+}
+
 /** 표 안의 모든 수식 칸을 다시 계산한다 */
 export function recalcTable(table) {
     if (!table) return;
@@ -189,7 +199,7 @@ export function recalcTable(table) {
     cells.forEach(cell => {
         // 사용자가 그 칸에서 식을 고치는 중이면 건드리지 않는다
         if (cell.dataset.editingFormula === '1') return;
-        cell.textContent = formatResult(evaluateFormula(table, cell.getAttribute('data-formula'), cell));
+        setCellText(cell, formatResult(evaluateFormula(table, cell.getAttribute('data-formula'), cell)));
     });
 }
 

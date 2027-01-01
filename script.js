@@ -8,7 +8,7 @@ import { toggleTTSPanel, toggleTTSSettings, playTTS, pauseTTS, stopTTS, updateSp
 import { initSpellcheck } from './spellcheck.js';
 import { initFaithsSSO } from './faiths-sso.js';
 import { flushEntries } from './storage.js';
-import { isSafeUrl } from './utils.js';
+import { isSafeUrl, sanitizeExternalHtml } from './utils.js';
 
 const faithsSsoReady = initFaithsSSO();
 
@@ -78,7 +78,6 @@ function updateThemeIcon(pref) {
 }
 
 // 공유 링크(?share=)로 들어온 외부 HTML 정화 (XSS 방지)
-// utils.js의 sanitizeExternalHtml은 export되지 않아 최소한의 로컬 구현을 사용
 function sanitizeSharedHtml(html) {
     const doc = new DOMParser().parseFromString(html || '', 'text/html');
     // svg/math: <animate>·<set>이 href를 javascript: 로 바꿀 수 있어 통째로 제거
@@ -97,7 +96,8 @@ function sanitizeSharedHtml(html) {
             else if (name === 'style' && (value.includes('expression') || value.includes('javascript'))) el.removeAttribute(attr.name);
         });
     });
-    return doc.body.innerHTML;
+    // 허용 목록으로 한 번 더 거른다. position·z-index를 남기면 공유 글이 가짜 전체 화면(로그인 창 등)을 그릴 수 있다.
+    return sanitizeExternalHtml(doc.body.innerHTML, ['display', 'table-layout']);
 }
 
 // ─── 새 버전 감지 ───
@@ -189,8 +189,7 @@ async function init() {
             // (일시적 토큰 갱신 실패일 수 있으므로 풀스크린 모달로 방해하지 않음)
             // 처음 사용자(이메일 없음)만 로그인 모달 표시
             if (!localStorage.getItem('faith_user_email')) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
+                showFirstLoginModal();
             }
         }
     }, () => { checkOldTrash().catch(err => console.error('휴지통 정리 실패:', err)); });
@@ -296,9 +295,17 @@ async function init() {
     // 로그인 안 된 상태 + 처음 사용자(이메일 없음)만 로그인 모달 표시
     // 이전에 로그인한 적 있는 사용자는 일시적 토큰 만료일 수 있으므로 모달 없이 진행
     if (localStorage.getItem('is_faith_logged_in') !== 'true' && !localStorage.getItem('faith_user_email')) {
-        const loginModal = document.getElementById('login-modal');
-        if (loginModal) loginModal.classList.remove('hidden');
+        showFirstLoginModal();
     }
+}
+
+// 처음 쓰는 사람에게 로그인 창을 보여 준다. 이미 닫았거나 글쓰기 등 다른 창이 열려 있으면 띄우지 않는다
+// (구글 준비가 늦게 끝나면 쓰고 있는 글 위를 로그인 창이 덮었다). 로그인은 위의 '동기화' 단추로 언제든 할 수 있다.
+function showFirstLoginModal() {
+    const busy = ['write-modal', 'trash-modal', 'move-modal', 'crop-modal']
+        .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
+    if (state.loginDismissed || busy) return;
+    document.getElementById('login-modal')?.classList.remove('hidden');
 }
 
 function updateAuthUI(isLoggedIn) {
@@ -346,6 +353,7 @@ function setupListeners() {
     }
 
     window.addEventListener('popstate', async () => {
+        const keepSelect = state.keepSelectOnPop; state.keepSelectOnPop = false;
         // 선택 모드를 단추로 끝내면서 걷어 낸 기록 → 할 일 없음
         if (Date.now() < (state.ignorePopUntil || 0)) { state.ignorePopUntil = 0; return; }
         // 그림을 크게 보고 있으면 뒤로가기는 그림만 닫는다 (글은 그대로)
@@ -361,7 +369,7 @@ function setupListeners() {
         // 선택 모드(다른 창은 닫힌 상태)에서 뒤로 → 앱을 떠나지 않고 선택 모드만 끝낸다
         const anyModalOpen = ['write-modal', 'trash-modal', 'move-modal', 'login-modal']
             .some(id => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
-        if (state.isSelectMode && !anyModalOpen) { exitSelectMode(); return; }
+        if (state.isSelectMode && !anyModalOpen) { if (!keepSelect) exitSelectMode(); return; }
         stopTTS(); document.getElementById('tts-panel')?.classList.add('hidden'); document.getElementById('write-modal')?.classList.remove('tts-open');
         const writeModal = document.getElementById('write-modal');
         const wasEditing = writeModal && !writeModal.classList.contains('hidden') && !state.isShareView;
@@ -856,12 +864,20 @@ function renderStickers() {
 function processTextFile(file) {
     const reader = new FileReader();
     reader.onload = (e) => {
-        const text = typeof e.target.result === 'string' ? e.target.result.replace(/^﻿/, '') : '';
+        // 예전 윈도우 메모장이 만든 한글 파일(EUC-KR)은 UTF-8로 읽으면 글자가 모두 깨진다
+        let text = '';
+        try { text = new TextDecoder('utf-8', { fatal: true }).decode(e.target.result); }
+        catch (err) {
+            const head = new Uint8Array(e.target.result, 0, 2);
+            const enc = head[0] === 0xFF && head[1] === 0xFE ? 'utf-16le' : head[0] === 0xFE && head[1] === 0xFF ? 'utf-16be' : 'euc-kr';
+            text = new TextDecoder(enc).decode(e.target.result);
+        }
+        text = text.replace(/^\ufeff/, '');
         if (!text) return;
         insertPlainText(text);
     };
     reader.onerror = () => alert('파일을 읽는 중 오류가 발생했습니다.');
-    reader.readAsText(file, 'UTF-8');
+    reader.readAsArrayBuffer(file);
 }
 
 // 잘라낸 이미지도 반드시 용량을 제한해서 넣는다.
@@ -973,6 +989,12 @@ function openCropModal(dataUrl, onConfirm) {
             box.style.width = w + 'px';
             box.style.height = h + 'px';
         });
+    };
+    // 이 브라우저가 열지 못하는 사진(HEIC 등)이면 빈 창만 남고 '자르기'가 아무 반응이 없었다
+    imgEl.onerror = () => {
+        if (!cropState) return;
+        closeCropModal();
+        alert('이미지를 불러올 수 없습니다. 이 브라우저가 지원하지 않는 형식이거나 손상된 파일일 수 있습니다.');
     };
     imgEl.src = dataUrl;
     modal.classList.remove('hidden');
