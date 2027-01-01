@@ -383,6 +383,11 @@ export async function triggerAutoSave() {
     }, 2000);
 }
 
+/** 아직 저장되지 않은(자동 저장을 기다리는) 편집이 있나 — 동기화가 편집 중인 글을 바꿔도 되는지 볼 때 쓴다 */
+export function hasPendingEdit() {
+    return !!autoSaveTimer;
+}
+
 /**
  * 대기 중인 자동저장을 지금 반영한다. 탭을 전환하거나 닫기 직전에 부른다.
  *
@@ -393,11 +398,6 @@ export async function triggerAutoSave() {
  * 그래서 탭이 닫히는 순간(pagehide)에도 반환을 기다리지 않고 곧바로
  * 업로드를 시작할 수 있다.
  */
-/** 아직 저장되지 않은(자동 저장을 기다리는) 편집이 있나 — 동기화가 편집 중인 글을 바꿔도 되는지 볼 때 쓴다 */
-export function hasPendingEdit() {
-    return !!autoSaveTimer;
-}
-
 export function flushPendingEdit() {
     if (!autoSaveTimer) return Promise.resolve(false);
     clearTimeout(autoSaveTimer);
@@ -2643,7 +2643,6 @@ export function openEditor(isEdit, entryData) {
     
     if(isEdit && entryData) {
         state.editingId = entryData.id;
-        state.editBaseModifiedAt = new Date(entryData.modifiedAt || entryData.timestamp || 0).getTime(); // 충돌 감지 기준
         editTitle.value = entryData.title || '';
         editSubtitle.value = entryData.subtitle || ''; 
         editBody.innerHTML = sanitizeEntryHtml(entryData.body || '');
@@ -2656,7 +2655,6 @@ export function openEditor(isEdit, entryData) {
     }
     else {
         state.editingId = Date.now().toString();
-        state.editBaseModifiedAt = Date.now(); // 새 글: 충돌 대상 없음
         editTitle.value = ''; editSubtitle.value = ''; editBody.innerHTML = '';
         state.currentFontFamily = 'Pretendard';
         state.currentFontSize = 16;
@@ -2720,7 +2718,6 @@ export function reloadEntryIntoEditor(entry) {
         setupTableWrapperScroll(editBody);
     }
     state.editingId = entry.id;
-    state.editBaseModifiedAt = new Date(entry.modifiedAt || entry.timestamp || 0).getTime();
     lastLocalEditTime = 0; // 외부 내용으로 교체했으므로 로컬 편집 보호창 해제
     // 대기 중이던 자동저장이 방금 불러온 내용을 새 타임스탬프로 되올리지 않도록 취소
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null; }

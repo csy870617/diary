@@ -683,7 +683,6 @@ async function saveToDrive(pullOnly = false) {
         }
     }, 30000);
 
-    let baseSnapshot = null; // 병합 전 동기화 기준점 백업 (업로드 실패 시 되돌리기용)
     const doSync = async () => {
         let folderId = await ensureAppFolder();
         let fileMeta;
@@ -740,60 +739,18 @@ async function saveToDrive(pullOnly = false) {
         const editableMode = state.currentViewMode === 'default' || state.currentViewMode === 'book-edit';
         const editingActive = editorOpen && editableMode && state.editingId != null;
 
-        // --- 편집 중인 글을 다른 기기가 먼저 고쳤을 때: 두 판을 모두 남긴다 ---
-        // 예전에는 '내 것으로 덮어쓰기 / 다른 기기 것 불러오기' 가운데 하나를 고르게 해서 어느 한쪽이 사라졌고,
-        // 받기만 하는 주기 동기화(pullOnly)에서는 아예 묻지도 않고 다음 업로드가 다른 기기의 판을 덮어썼다.
-        // 이제는 고르지 않는다.
-        //  - 내가 아직 아무것도 고치지 않았으면 → 새 판을 편집기에 불러온다 (잃을 것이 없다)
-        //  - 내가 고쳤으면 → 내 판은 그대로 편집기에 두고, 다른 기기의 판은 '동기화 충돌 사본'으로 따로 보관한다
         let skipUpload = pullOnly;
-        const editCopies = [];
-        if (cloudData && editingActive) {
-            const editId = state.editingId;
-            const cloudItem = (cloudData.entries || []).find(e => e && e.id === editId);
-            const idx = state.entries.findIndex(e => e && e.id === editId);
-            const localItem = idx !== -1 ? state.entries[idx] : null;
-            if (cloudItem && localItem) {
-                const tOf = it => new Date(it.modifiedAt || it.timestamp || 0).getTime();
-                const cloudTime = tOf(cloudItem);
-                const editBase = state.editBaseModifiedAt || 0;
-                const differs = cloudItem.body !== localItem.body
-                    || cloudItem.title !== localItem.title
-                    || cloudItem.subtitle !== localItem.subtitle
-                    || !!cloudItem.isDeleted !== !!localItem.isDeleted
-                    || !!cloudItem.isPurged !== !!localItem.isPurged
-                    || cloudItem.category !== localItem.category;
-                // 내가 이 판을 연(또는 마지막으로 올린) 뒤에 다른 기기가 고쳤다
-                if (differs && cloudTime > editBase) {
-                    const touched = tOf(localItem) > editBase || hasPendingEdit();
-                    const tomb = cloudItem.isDeleted || cloudItem.isPurged;
-                    if (!touched && !tomb) {
-                        state.entries[idx] = cloudItem;
-                        reloadEntryIntoEditor(cloudItem);
-                    } else if (touched && !tomb) {
-                        const nowISO = new Date().toISOString();
-                        const copy = { ...cloudItem, id: genEntryId(), title: (cloudItem.title || '제목 없음') + ' (동기화 충돌 사본)', timestamp: nowISO, modifiedAt: nowISO };
-                        state.entries.push(copy);
-                        editCopies.push(copy);
-                        // 내 판이 병합에서 이기도록 하고, 같은 충돌을 다시 잡지 않게 기준을 옮긴다
-                        localItem.modifiedAt = nowISO;
-                        state.editBaseModifiedAt = new Date(nowISO).getTime();
-                    }
-                    // 다른 기기가 지운 글을 내가 고치고 있었으면 내 판을 남긴다 (지운 것보다 쓴 글을 지킨다)
-                }
-            }
-        }
 
         if (cloudData) {
-            // 편집 중인 글은 병합으로 덮어쓰지 않도록 보호 (충돌은 위에서 사본으로 남긴다)
-            const protectedId = editingActive ? state.editingId : null;
+            // 편집 중인 글 — 내가 고친 것이 있으면 편집기의 글을 그대로 두고 다른 기기의 판을 사본으로 남긴다 (mergeEntries)
+            const editing = editingActive ? { id: state.editingId, dirty: hasPendingEdit(), reload: null } : null;
             const baseMap = loadSyncBase();
-            // 업로드 전에 기준점을 확정 저장하면, 업로드가 실패했을 때 '클라우드=내 로컬'이라고
-            // 잘못 기록되어 미전송 편집이 다음 병합에서 충돌로 인식되지 못하고 조용히 사라진다.
-            // 그래서 병합 전 상태를 백업해 두고, 업로드 성공 후에만 확정한다.
-            baseSnapshot = JSON.stringify(baseMap);
-            const conflictBox = [...editCopies];
-            state.entries = mergeEntries(state.entries, cloudData.entries || [], protectedId, baseMap, conflictBox);
+            const conflictBox = [];
+            // 두 기기가 거의 동시에 올리면 나중에 올린 쪽이 앞의 파일을 덮는다. 그러면 내가 이미 올린 글이 클라우드에서
+            // 빠졌는데도 '지난번에 올린 내용 그대로'라며 다시 올리지 않았다. 클라우드보다 앞선 것이 있으면 다시 올린다.
+            if (localIsAhead(cloudData)) { lastUploadedSig = null; skipUpload = false; }
+            state.entries = mergeEntries(state.entries, cloudData.entries || [], editing, baseMap, conflictBox);
+            if (editing && editing.reload) reloadEntryIntoEditor(editing.reload);
             if (conflictBox.length > 0) {
                 // 충돌 사본이 생겼으면 다른 기기에도 전파되도록 업로드를 강제
                 skipUpload = false;
@@ -837,6 +794,7 @@ async function saveToDrive(pullOnly = false) {
             const sentTimes = new Map();
             state.entries.forEach(e => { if (e && e.id) sentTimes.set(e.id, e.modifiedAt || e.timestamp || ''); });
 
+            attemptedTimes = sentTimes;
             const uploadRes = await uploadToDrive(folderId, fileMeta ? fileMeta.id : null, content);
             lastUploadedSig = sig;
             unsentChanges = false;
@@ -844,23 +802,11 @@ async function saveToDrive(pullOnly = false) {
                 lastCloudModifiedTime = uploadRes.result.modifiedTime;
                 if (uploadRes.result.id) dbFileId = uploadRes.result.id;
             }
-            // 편집 중인 글의 충돌 기준 시각을 방금 올린 버전으로 갱신 (다음 저장에서 오탐 방지)
-            if (state.editingId != null && sentTimes.has(state.editingId)) {
-                state.editBaseModifiedAt = new Date(sentTimes.get(state.editingId) || 0).getTime();
-            }
             // 업로드 성공 → 올린 판이 클라우드와 일치하므로 글마다 동기화 기준을 올린 시각으로 갱신
             const bMap = loadSyncBase();
             sentTimes.forEach((t, id) => { bMap[id] = t; });
             saveSyncBase();
         }
-    };
-
-    const rollbackSyncBase = () => {
-        // 업로드가 끝내 실패했으면 기준점을 병합 전으로 되돌린다.
-        // 그래야 아직 클라우드에 올라가지 못한 로컬 편집이 다음 병합에서 '변경됨'으로 잡혀
-        // 충돌 사본으로라도 보존된다.
-        if (baseSnapshot === null) return;
-        try { syncBaseMap = JSON.parse(baseSnapshot); saveSyncBase(); } catch (e) {}
     };
 
     let syncOk = false;
@@ -885,7 +831,7 @@ async function saveToDrive(pullOnly = false) {
     } catch (err) {
         console.error("구글 드라이브 저장 실패:", err);
         if (!pullOnly) unsentChanges = true;
-        rollbackSyncBase();
+        saveSyncBase();   // 올리지 못했어도 받아서 합친 판까지는 기준으로 남긴다 (다음에 같은 판을 또 충돌로 보지 않게)
         setSyncStatus('error');
         showSyncWarning("클라우드 동기화에 실패했습니다. 데이터는 기기에 저장되어 있습니다.");
     } finally {
@@ -1013,7 +959,20 @@ function saveSyncBase() {
     try { localStorage.setItem('faithSyncBase', JSON.stringify(syncBaseMap || {})); } catch (e) {}
 }
 
-function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
+// 마지막으로 올리려 한 글별 수정시각. 폰을 덮는 사이 올리기는 끝났는데 응답만 못 받는 일이 있다.
+// 그러면 클라우드에 있는 '내가 올린 판'을 다른 기기의 편집으로 잘못 보고 충돌 사본을 만들었다.
+let attemptedTimes = new Map();
+
+/**
+ * 이 기기의 글 목록과 클라우드의 목록을 합친다.
+ * baseMap에는 늘 '받아들인 클라우드 판'의 시각만 적는다. 내 판의 시각은 실제로 올린 뒤에 saveToDrive가 적는다 —
+ * 미리 적으면 올리기가 실패했을 때 못 올린 내 편집이 '이미 올린 것'이 되어 다음 병합에서 사라진다.
+ * editing: 지금 편집 모드로 열려 있는 글 { id, dirty: 아직 저장 안 된 타자가 있나, reload: (결과) 편집기에 새로 불러올 글 }
+ *
+ * 누가 고쳤는지는 '마지막으로 클라우드와 일치한 판'(baseMap)으로만 가린다. 한때 편집 중인 글은 '글을 연 시각'으로
+ * 가렸는데, 오프라인에서 고쳐 아직 못 올린 글을 다시 열어 두면 '고친 것 없음'으로 보고 다른 기기의 판으로 덮었다.
+ */
+function mergeEntries(localList, cloudList, editing, baseMap, conflictBox) {
     baseMap = baseMap || {};
     const cloudMap = new Map(); cloudList.forEach(it => { if (it && it.id) cloudMap.set(it.id, it); });
     const localMap = new Map(); localList.forEach(it => { if (it && it.id) localMap.set(it.id, it); });
@@ -1026,7 +985,7 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
         const cld = cloudMap.get(id);
         if (loc && !cld) { resultMap.set(id, loc); return; }            // 로컬에만 있음(새 글)
         if (!loc && cld) { resultMap.set(id, cld); baseMap[id] = cld.modifiedAt || cld.timestamp || ''; return; } // 클라우드에만 → 채택
-        if (id === protectedId) { resultMap.set(id, loc); return; }     // 편집 중인 글은 로컬 유지(충돌은 saveToDrive가 사본으로 남긴다)
+        const isEditing = !!editing && editing.id === id;
 
         // category까지 비교해야 '주제 재배정'만 바뀐 경우도 최신본이 채택된다
         // (빠뜨리면 기기마다 서로 다른 분류를 영구히 유지하게 된다)
@@ -1034,26 +993,32 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
             && loc.category === cld.category
             && !!loc.isDeleted === !!cld.isDeleted && !!loc.isPurged === !!cld.isPurged;
         if (sameContent) {
-            const winner = tOf(loc) >= tOf(cld) ? loc : cld;
-            resultMap.set(id, winner);
-            baseMap[id] = winner.modifiedAt || winner.timestamp || '';
+            resultMap.set(id, tOf(loc) >= tOf(cld) ? loc : cld);
+            baseMap[id] = cld.modifiedAt || cld.timestamp || '';
             return;
         }
+
+        // 수정 시각이 같으면 같은 판이다 (본문을 정화하며 모양만 조금 달라진 것) — 이 기기의 것을 그대로 쓴다
+        if (tOf(loc) === tOf(cld) && tOf(loc) > 0) { resultMap.set(id, loc); baseMap[id] = loc.modifiedAt || loc.timestamp; return; }
+        // 클라우드의 판이 내가 올리려던 바로 그 판이면 다른 기기의 편집이 아니다
+        if (attemptedTimes.has(id) && attemptedTimes.get(id) === (cld.modifiedAt || cld.timestamp || '')) baseMap[id] = attemptedTimes.get(id);
 
         // 내용이 다름 → 마지막 동기화 기준으로 양쪽 변경 여부 판단
         const base = baseMap[id];
         const baseT = base ? new Date(base).getTime() : null;
-        const localChanged = baseT !== null && tOf(loc) !== baseT;
+        const localChanged = (baseT !== null && tOf(loc) !== baseT) || (isEditing && editing.dirty);
         const cloudChanged = baseT !== null && tOf(cld) !== baseT;
 
         // 기준값이 없으면(예전에 받은 글 등) 어느 쪽이 고쳤는지 모른다 — 덮어쓰지 말고 둘 다 남긴다
         if (baseT === null || (localChanged && cloudChanged)) {
             // 진짜 충돌: 양쪽이 각자 수정 → 최신본을 채택하되 진 버전을 사본으로 보존(어느 내용도 잃지 않음)
-            const localWins = tOf(loc) >= tOf(cld);
-            const winner = localWins ? loc : cld;
+            // 편집 중인 글은 늘 편집기에 있는 내 판이 원글이 된다 (다른 기기에서도 이기도록 수정 시각을 새로 준다)
+            const localWins = isEditing || tOf(loc) >= tOf(cld);
+            const winner = !localWins ? cld : tOf(loc) >= tOf(cld) ? loc
+                : { ...loc, modifiedAt: new Date(Math.max(Date.now(), tOf(cld) + 1)).toISOString() };
             const loser = localWins ? cld : loc;
             resultMap.set(id, winner);
-            baseMap[id] = winner.modifiedAt || winner.timestamp || '';
+            baseMap[id] = cld.modifiedAt || cld.timestamp || '';
             // 진 쪽이 '삭제/영구삭제' 표식이면 사본을 만들지 않는다.
             // (지운 글이 사본으로 되살아나는 것을 막기 위해 — 보존할 내용이 없는 툼스톤이다)
             if (!loser.isDeleted && !loser.isPurged) {
@@ -1068,8 +1033,11 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
                 if (conflictBox) conflictBox.push(copy);
             }
         } else {
-            // 한쪽만 변경 → 최신본 채택
-            const winner = tOf(loc) >= tOf(cld) ? loc : cld;
+            // 한쪽만 변경 → 최신본 채택. 편집기에 열린 글이면 새 판을 편집기에도 불러온다
+            // (다른 기기가 지운 글은 열어 둔 동안에는 그대로 둔다)
+            const keepOpen = isEditing && (cld.isDeleted || cld.isPurged);
+            const winner = tOf(loc) >= tOf(cld) || keepOpen ? loc : cld;
+            if (isEditing && winner === cld) editing.reload = cld;
             resultMap.set(id, winner);
             if (winner === cld) baseMap[id] = cld.modifiedAt || cld.timestamp || '';
         }
@@ -1078,6 +1046,15 @@ function mergeEntries(localList, cloudList, protectedId, baseMap, conflictBox) {
     // timestamp 누락 항목에서 NaN 정렬이 깨지지 않도록 modifiedAt·0으로 폴백
     return Array.from(resultMap.values()).sort((a, b) =>
         (new Date(b.timestamp || b.modifiedAt || 0).getTime() || 0) - (new Date(a.timestamp || a.modifiedAt || 0).getTime() || 0));
+}
+
+// 이 기기에 클라우드보다 새로운 글이나 주제·폴더 변경이 있는가 (합치기 전에 본다)
+function localIsAhead(cloudData) {
+    const tOf = it => new Date(it.modifiedAt || it.timestamp || 0).getTime() || 0;
+    const cloudTimes = new Map();
+    (cloudData.entries || []).forEach(e => { if (e && e.id) cloudTimes.set(e.id, tOf(e)); });
+    return state.entries.some(e => e && e.id && (!cloudTimes.has(e.id) || tOf(e) > cloudTimes.get(e.id)))
+        || new Date(state.categoryUpdatedAt || 0) > new Date(cloudData.categoryUpdatedAt || 0);
 }
 
 function mergeCategories(localState, cloudData) {
