@@ -197,6 +197,11 @@ function isBookMode() {
     return state.currentViewMode === 'book' || state.currentViewMode === 'book-edit';
 }
 
+/** 커서를 놓고 글을 고치는 중인가 */
+function isTypingInEditor() {
+    return isEditMode() && !!document.activeElement?.closest?.('#editor-container');
+}
+
 function highlightChunk(chunk) {
     if (!canHighlight || !chunk || chunk.fullStart == null) { clearTTSHighlight(); return; }
     const range = rangeFromOffsets(getTextIndex(), chunk.fullStart, chunk.fullEnd);
@@ -208,6 +213,7 @@ function highlightChunk(chunk) {
 /** 읽는 문장이 화면 밖이면 따라간다. 사용자가 방금 직접 스크롤했다면 방해하지 않는다. */
 function followRange(range) {
     if (Date.now() - lastUserScrollMs < 4000) return;
+    if (isTypingInEditor()) return;   // 글을 고치는 중에 화면이 읽는 곳으로 달아나지 않게
     const rect = range.getClientRects()[0] || range.getBoundingClientRect();
     if (!rect || (!rect.width && !rect.height)) return;
     const container = document.getElementById('editor-container');
@@ -260,7 +266,7 @@ function ttsPanelOpen() {
 
 /* 글을 누르는 손짓
    - 한 번 누르기: 읽기 모드에서 음성 바가 열려 있으면 누른 곳부터 읽는다.
-     (음성 읽기는 읽기 모드에서만 한다 — 편집 모드에서는 한 번 누르기가 커서 놓기다)
+     (편집 모드에서는 들으면서 고치는 중이어도 한 번 누르기가 커서 놓기다)
    - 두 번 누르기로 모드를 바꾸지 않는다. 읽기 ↔ 편집은 위의 버튼으로만 바꾼다.
      (예전에는 두 번 눌러 읽기와 편집을 오갔는데, 읽거나 듣다가 잘못 눌러 편집으로 넘어가고,
       편집 중에는 낱말을 고르려고 두 번 누르면 읽기로 나가 버렸다. 이제 편집 중 두 번 누르기는 원래대로 낱말 고르기다) */
@@ -443,12 +449,30 @@ function watchSettingsDrawer() {
     sync();
 }
 
+/* 위의 음성 버튼: 처음 누르면 음성 바를 연다. 듣는 중에(일시정지 포함) 한 번 더 누르면 소리는 그대로 두고
+   편집 모드로, 또 누르면 다시 읽기 모드로 간다. 듣고 있지 않을 때 누르면 음성 바를 닫는다. */
+let keepReadingOnEdit = false;   // 이 버튼으로 편집 모드에 들어가는 중 (view-mode-change에서 음성을 멈추지 않는다)
+export function onTTSButton() {
+    if (!ttsPanelOpen() || (!isTTSSpeaking && !isTTSPaused)) { toggleTTSPanel(); return; }
+    const toEdit = !isEditMode();
+    const book = isBookMode();
+    if (!toEdit) {
+        const active = document.activeElement;
+        if (active && active.closest?.('#write-modal')) active.blur();   // 자판을 내린다
+    }
+    keepReadingOnEdit = true;
+    try { toggleViewMode(toEdit ? (book ? 'book-edit' : 'default') : (book ? 'book' : 'readOnly')); }
+    finally { keepReadingOnEdit = false; }
+    closeTTSSettings();
+    showToast(toEdit ? '들으면서 글을 고칠 수 있습니다.' : '읽기 모드로 돌아왔습니다.');
+}
+
 export function toggleTTSPanel() {
     const panel = document.getElementById('tts-panel');
     if (!panel) return;
     const isHidden = panel.classList.contains('hidden');
     if (isHidden) {
-        // 음성 읽기는 읽기 모드에서만 한다 — 편집 중이면 읽기 모드로 바꾼 뒤 연다
+        // 음성 읽기는 읽기 모드에서 시작한다 — 편집 중이면 읽기 모드로 바꾼 뒤 연다 (들으면서 고치기는 onTTSButton)
         if (isEditMode()) {
             const active = document.activeElement;
             if (active && active.closest?.('#write-modal')) active.blur();   // 자판을 내린다
@@ -927,9 +951,11 @@ function packChunks(sents, max, startIdx = -1, aloneFirst = false) {
 }
 
 /** 읽을 묶음들과, startPos(본문 위치)가 든 문장부터 읽을 때의 시작 번호 */
+let ttsFull = '';       // 지금 읽는 묶음 목록의 위치(fullStart·fullEnd)가 가리키는 본문
 let ttsPackLimit = 0;   // 지금 읽는 묶음 목록을 만들 때 쓴 묶음 길이
 function buildReadingChunks(src, startPos = null) {
     ttsPackLimit = packLimit();
+    if (src.full != null) ttsFull = src.full;
     const sents = splitChunks(src.text, getMaxChunkLen(), src.map);
     let startIdx = -1;
     if (startPos != null) {
@@ -1232,7 +1258,7 @@ function buildSpeechText(full, s, e) {
 /** 본문 전체에서 읽을 글과 위치표 */
 function getSpeechSource() {
     const full = getFullText();
-    return buildSpeechText(full, 0, full.length);
+    return { ...buildSpeechText(full, 0, full.length), full };
 }
 
 function getTextToSpeak() {
@@ -1489,6 +1515,7 @@ function extraPauseForDots(dots) {
 }
 
 function speakNext() {
+    if (bodyEdited) applyBodyEdit();   // 방금 고친 글을 다음 문장부터 읽는다
     if (ttsChunkIndex >= ttsChunks.length) {
         isTTSSpeaking = false;
         isTTSPaused = false;
@@ -1703,6 +1730,7 @@ function requestNeural(index, gen) {
     const text = chunk ? spokenText(chunk) : '';
     // 이 문장 뒤의 쉼도 알려 준다 — 다음 문장을 만들 수 있는 시간이 그만큼 늘어난다 (품질 단계 조절)
     const promise = text ? synthesizeNeural(text, voice, speed, neuralSynthGen(gen), neuralGapAfter(chunk, speed) / 1000) : Promise.resolve(null);
+    promise.then(() => { promise._done = true; }, () => {});   // 다 만든 소리인지 (글을 고쳤을 때 그대로 쓸 수 있는 것을 가린다)
     promise.catch(() => {});   // 미리 만들다 실패해도 그 문장 차례에 다시 처리한다
     map.set(index, promise);
     return promise;
@@ -1850,6 +1878,7 @@ function tickNeural(gen) {
     let part = 0;
     if (cur.partStarts) for (let p = 1; p < cur.partStarts.length; p++) if (now >= cur.partStarts[p]) part = p;
     if (cur.index === neuralShown.index && part === neuralShown.part) return;
+    if (bodyEdited) { applyBodyEdit(); if (gen !== ttsGen) return; }   // 강조할 위치를 고친 글에 맞춘다
     const chunk = ttsChunks[cur.index];
     if (!chunk) return;
     const newChunk = cur.index !== neuralShown.index;
@@ -2124,6 +2153,111 @@ function refreshNeuralAhead() {
     startNeuralLoop(cur.index + 1, gen, true);
 }
 
+// ─── 읽는 중에 글 고치기 ───
+// 지금 소리 나는 묶음은 끝까지 읽고, 아직 읽지 않은 뒤쪽은 고친 글로 다시 나눈다.
+// 이미 읽은 묶음과 지금 묶음의 번호는 그대로 두므로 강조·진행률·일시정지가 어긋나지 않는다.
+let bodyEdited = false;
+let bodyEditTimer = null;
+
+function watchBodyEdits() {
+    const body = document.getElementById('editor-body');
+    if (!body || typeof MutationObserver === 'undefined') return;
+    // 입력뿐 아니라 되돌리기·맞춤법 고치기·붙여넣기도 모두 잡는다
+    new MutationObserver(() => {
+        if (!isTTSSpeaking && !isTTSPaused) return;
+        bodyEdited = true;
+        clearTimeout(bodyEditTimer);
+        bodyEditTimer = setTimeout(() => { if (bodyEdited) applyBodyEdit(); }, 600);   // 잠깐 손을 멈추면 반영한다
+    }).observe(body, { childList: true, characterData: true, subtree: true });
+}
+
+/** 옛 본문의 위치를 새 본문의 위치로 옮기는 함수들 (앞뒤로 같은 부분을 빼고 남은 곳이 고친 곳이다) */
+function offsetMapper(before, after) {
+    const min = Math.min(before.length, after.length);
+    let p = 0, q = 0;
+    while (p < min && before[p] === after[p]) p++;
+    while (q < min - p && before[before.length - 1 - q] === after[after.length - 1 - q]) q++;
+    const oldEnd = before.length - q, delta = after.length - before.length;
+    return {
+        start: o => (o >= oldEnd ? o + delta : Math.min(o, p)),
+        end: o => (o <= p ? o : o >= oldEnd ? o + delta : p),   // 문장 바로 뒤에 덧붙인 글은 아직 읽지 않은 글이다
+    };
+}
+
+function applyBodyEdit() {
+    bodyEdited = false;
+    clearTimeout(bodyEditTimer);
+    if ((!isTTSSpeaking && !isTTSPaused) || !ttsChunks.length) return;
+    const full = getFullText();
+    const neural = usingNeural();
+    const now = neural ? neuralClock() : 0;
+    let cur = null;   // 지금 소리 나는 (또는 막 끝난) 묶음 — 자연스러운 음성
+    if (neural && !ttsGapInterrupted) for (const t of neuralTimeline) { if (t.gen === ttsGen && t.startAt <= now) cur = t; else break; }
+    const live = neural ? !!cur : (!!currentUtterance && !ttsGapInterrupted);
+    const showCurrent = () => {
+        const c = ttsChunks[readingAt.index];
+        if (live && c && readingAt.gen === ttsGen) highlightChunk(c.parts ? c.parts[readingAt.part] : c);
+    };
+    if (full === ttsFull) { showCurrent(); return; }   // 글자는 그대로 (굵게·링크 등) — 강조만 다시 그린다
+
+    const old = ttsChunks;
+    const next = live ? (neural ? cur.index : ttsChunkIndex) + 1 : ttsChunkIndex;   // 아직 읽지 않은 첫 묶음
+    const at = offsetMapper(ttsFull, full);
+    const moved = new Set();
+    const move = (c) => {
+        if (!c || moved.has(c)) return;
+        moved.add(c);
+        (c.parts || []).forEach(move);
+        if (c.fullStart != null) { c.fullStart = at.start(c.fullStart); c.fullEnd = Math.max(c.fullStart, at.end(c.fullEnd)); }
+    };
+    const head = old.slice(0, next);
+    head.forEach(move);
+    const from = next > 0 ? head[next - 1].fullEnd || 0 : 0;
+    const src = buildSpeechText(full, from, full.length);
+    ttsPackLimit = packLimit();
+    const tail = src.text ? packChunks(splitChunks(src.text, getMaxChunkLen(), src.map), ttsPackLimit).chunks : [];
+    const oldTail = old.slice(next);
+    const same = (a, b) => !!a && !!b && spokenText(a) === spokenText(b) && (a.nl || 0) === (b.nl || 0) && !a.cont === !b.cont;
+    const tailSame = tail.length === oldTail.length && tail.every((c, i) => same(c, oldTail[i]));
+    ttsChunks = head.concat(tail);
+    ttsFull = full;
+    ttsTotalSec = estimateTotalTime();
+    setProgress(progressFor(Math.min(ttsChunkIndex, ttsChunks.length)));
+    updateTimeDisplay();
+    if (neural && !ttsGapInterrupted && !tailSame) {
+        if (!cur) { if (neuralTicker) restartFromCurrentChunk(); return; }   // 아직 첫 소리를 만드는 중 → 고친 글로 다시 시작
+        refreshNeuralAfterEdit(cur, now, old, same);
+    }
+    showCurrent();
+}
+
+/** 자연스러운 음성: 글이 바뀐 묶음만 다시 만들고, 이미 만든 소리 중 글이 그대로인 것은 그대로 쓴다 */
+function refreshNeuralAfterEdit(cur, now, old, same) {
+    const gen = ttsGen;
+    let from = cur.index + 1;
+    const queued = neuralTimeline.find(t => t.gen === gen && t.startAt > now);
+    if (queued && same(old[queued.index], ttsChunks[queued.index])) from = queued.index + 1;   // 걸어 둔 다음 묶음은 그대로
+    else if (queued) {
+        unscheduleNeuralAfter(now);
+        neuralTimeline = neuralTimeline.filter(t => t.startAt <= now);
+    }
+    const ready = new Map();   // 읽을 글 → 이미 만든 소리
+    const voice = selectedVoiceValue(), speed = currentSpeed();
+    if (neuralCache && neuralCache.gen === gen && neuralCache.voice === voice && neuralCache.speed === speed) {
+        for (const [k, pr] of neuralCache.map) if (pr._done && old[k]) ready.set(spokenText(old[k]), pr);
+    }
+    neuralSynthGen(gen);
+    neuralSpeedRev++;
+    cancelNeuralBefore(neuralSynthGen(gen));   // 옛 글로 줄 서 있던 묶음은 만들지 않는다
+    const map = new Map();
+    for (let k = from; k < ttsChunks.length && k <= from + NEURAL_AHEAD_MAX; k++) {
+        const pr = ready.get(spokenText(ttsChunks[k]));
+        if (pr) map.set(k, pr);
+    }
+    neuralCache = { gen, voice, speed, map };
+    startNeuralLoop(from, gen, true);
+}
+
 /** 지금 읽는 문장의 처음부터 바뀐 설정으로 다시 읽는다 (일시정지 중이면 재개할 때 적용) */
 function restartFromCurrentChunk() {
     let ci = Math.min(ttsChunkIndex, ttsChunks.length - 1);
@@ -2138,8 +2272,9 @@ function restartFromCurrentChunk() {
     const cur = ttsChunks[ci];
     // 묶음을 읽던 중이면 지금 강조된 문장부터
     const at = (cur && cur.parts && cur.parts[part]) || cur;
-    const pos = at && at.fullStart != null ? at.fullStart : 0;
+    let pos = at && at.fullStart != null ? at.fullStart : 0;
     const src = getSpeechSource();
+    if (src.full !== ttsFull) pos = offsetMapper(ttsFull, src.full).start(pos);   // 방금 고친 글이면 그 문장이 옮겨 간 자리로
     if (!src.text) {
         // 읽을 글이 없어졌다 — 일시정지 중이면 그래도 엔진은 멈춘다 (안드로이드 일시정지)
         if (isTTSPaused) { ttsGen++; cancelSystemSpeech(); stopNeuralAudio(); ttsGapInterrupted = true; }
@@ -2196,11 +2331,12 @@ export function initTTS() {
         area.addEventListener('touchend', onEditorTouchEndForTTS, { passive: true });
         area.addEventListener('touchcancel', () => { tapStart = null; }, { passive: true });
     }
-    // 편집 모드로 바뀌면(위의 버튼 등) 음성을 멈추고 음성 바를 닫는다
+    // 편집 모드로 바뀌면(눈 모양 버튼 등) 음성을 멈추고 음성 바를 닫는다 (음성 버튼으로 들어간 때는 계속 읽는다 — onTTSButton)
     window.addEventListener('view-mode-change', (e) => {
         const mode = e.detail;
-        if ((mode === 'default' || mode === 'book-edit') && ttsPanelOpen()) toggleTTSPanel();
+        if ((mode === 'default' || mode === 'book-edit') && ttsPanelOpen() && !keepReadingOnEdit) toggleTTSPanel();
     });
+    watchBodyEdits();
     document.addEventListener('selectionchange', onSelectionChangeForTTS);
     // 사용자가 직접 스크롤하는 동안에는 읽는 문장을 따라가지 않는다
     const markUserScroll = () => { lastUserScrollMs = Date.now(); };
