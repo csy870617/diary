@@ -12,6 +12,22 @@ function stripHtml(html) {
     return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
 }
 
+// 목록에 보일 본문 앞부분과 첫 사진. 사진이 든 글은 본문이 길어 목록을 그릴 때마다 다시 훑으면 느리므로,
+// 본문이 바뀌었을 때만 새로 만든다.
+const previewCache = new Map(); // 글 id → { body, text, image }
+function entryPreview(entry) {
+    const body = typeof entry.body === 'string' ? entry.body : '';
+    const cached = previewCache.get(entry.id);
+    if (cached && cached.body === body) return cached;
+    const img = body.match(/<img\b[^>]*?\bsrc\s*=\s*["']((?:data:image\/(?:png|jpe?g|webp|gif);base64,|https:\/\/)[^"']+)["']/i);
+    // 사진(수백 KB의 글자)을 먼저 걷어 낸 뒤 앞부분만 글자로 바꾼다. 칸이 끝나는 곳은 띄어 쓴다.
+    const head = body.replace(/<img\b[^>]*>/gi, ' ').replace(/<br\b[^>]*>|<\/(?:div|p|h[1-6]|li|td|blockquote)>/gi, ' ').slice(0, 1500);
+    const text = stripHtml(head.replace(/<[^>]*$/, '')).replace(/\s+/g, ' ').trim().slice(0, 140);
+    const made = { body, text, image: img ? img[1].replace(/&amp;/g, '&') : '' };
+    previewCache.set(entry.id, made);
+    return made;
+}
+
 // 버튼이 아닌 요소도 키보드(Tab → Enter·스페이스)와 화면 낭독기로 누를 수 있게 한다
 function makeKeyTappable(el) {
     el.tabIndex = 0;
@@ -134,7 +150,19 @@ export function renderEntries(keyword) {
         const checkboxHtml = state.isSelectMode
             ? `<div class="entry-checkbox ${state.selectedEntries.includes(entry.id) ? 'checked' : ''}"><i class="ph ph-check"></i></div>`
             : '';
-        div.innerHTML = `${checkboxHtml}<div class="entry-card-content"><h3 class="card-title">${escapeHtml(entry.title)}</h3>${entry.subtitle ? `<p class="card-subtitle">${escapeHtml(entry.subtitle)}</p>` : ''}<div class="card-meta"><span>${escapeHtml(dateStr)}</span></div></div>`;
+        const preview = entryPreview(entry);
+        div.innerHTML = `${checkboxHtml}<div class="entry-card-content"><h3 class="card-title">${escapeHtml(entry.title)}</h3>${entry.subtitle ? `<p class="card-subtitle">${escapeHtml(entry.subtitle)}</p>` : ''}${preview.text ? `<p class="card-excerpt">${escapeHtml(preview.text)}</p>` : ''}<div class="card-meta"><span>${escapeHtml(dateStr)}</span></div></div>`;
+        if (preview.image) {
+            const thumb = document.createElement('img');
+            thumb.className = 'card-thumb';
+            thumb.alt = '';
+            thumb.loading = 'lazy';
+            thumb.decoding = 'async';
+            thumb.draggable = false;
+            thumb.onerror = () => thumb.remove();   // 못 불러온 사진은 빈칸 대신 글만 보인다
+            thumb.src = preview.image;
+            div.appendChild(thumb);
+        }
 
         if (state.isSelectMode) {
             div.onclick = () => toggleEntrySelection(entry.id);
